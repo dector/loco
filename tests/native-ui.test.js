@@ -42,7 +42,7 @@ function harness(role, tree = model.createLayout(), overrides = {}) {
     View: class {}, div: element, svg: path => { const el = element(); el._node.asset = path; return el; }, h_flex: element, v_flex: element,
     Input: { new: element }, InputState: { new: options => { input.text = options?.value ?? ''; return input; } },
     nextCommand: () => new Promise(resolve => state.commandWaiters.push(resolve)),
-    theme: () => state.theme ?? {}, props: () => state.props, layout: () => state.tree,
+    theme: () => state.theme ?? {}, settings: () => state.settings ?? {}, props: () => state.props, layout: () => state.tree,
     terminalRows: (terminal, from, count) => {
       state.previewReads ??= [];
       state.previewReads.push({ terminal, from, count });
@@ -675,7 +675,9 @@ test('panel footer hides controls until hovered and keeps the title visible', ()
   const h = harness('cell', model.createLayout(1, 1, [select(1)]), { theme: { background: '#202020', chrome: '#303030', accent: '#8040c0' } });
   assert.equal(h.view.render().styles.bg, '#202020');
   assert.equal(byId(h.view.render(), 'focus-cell-title').styles.font_weight, 700);
-  assert.equal(byId(h.view.render(), 'focus-cell-title').styles.font_family, 'Noto Sans');
+  assert.equal(byId(h.view.render(), 'focus-cell-title').styles.font_family, 'JetBrains Mono');
+  h.state.settings = { font_family: 'Custom Terminal Mono' };
+  assert.equal(byId(h.view.render(), 'focus-cell-title').styles.font_family, 'Custom Terminal Mono');
   const title = byId(h.view.render(), 'focus-cell-title');
   assert.equal(title.styles.bg, '#80808026');
   assert.ok(byId(h.view.render(), 'focus-cell-title-wrap'));
@@ -696,7 +698,7 @@ test('hover replaces custom title with live Herdr source path and restores it on
   assert.equal(title(), 'My agent');
   byId(h.view.render(), 'focus-cell-header').events.on_hover(true, h.cx);
   assert.equal(byId(h.view.render(), 'focus-cell-title').styles.font_weight, 700);
-  assert.equal(byId(h.view.render(), 'focus-cell-title').styles.font_family, 'Noto Sans');
+  assert.equal(byId(h.view.render(), 'focus-cell-title').styles.font_family, 'JetBrains Mono');
   assert.equal(title(), 'Project / Tab 1 · t1');
   h.state.spaces[0].name = 'Renamed project';
   h.state.spaces[0].tabs[0].name = 'Real tab name';

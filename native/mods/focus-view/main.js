@@ -1,6 +1,6 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
-import { theme, props, layout, layouts, spaces, panes, terminals, agents, run, shared, setShared, openOverlay, closeOverlay, checking, focused, terminalRows, nextCommand, window as appWindow } from "herdr";
+import { theme, settings, props, layout, layouts, spaces, panes, terminals, agents, run, shared, setShared, openOverlay, closeOverlay, checking, focused, terminalRows, nextCommand, window as appWindow } from "herdr";
 import { MOD, ROOT, MAX_CELLS, PANEL_RADIUS, ACTIVE_BORDER, normalizeLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, catalog, directionalCell, restorePanelVisibility, panelTabs, activeTab, addTab, switchTab, removeTab, attentionQueue, titleSide } from "./model.js";
 
 // Native GPUI only. Cells attach existing terminal sessions; no sessions are spawned,
@@ -472,7 +472,7 @@ export default class FocusView extends View {
       .child(h_flex().id("focus-cell-title-cluster").min_w(0).items_center().gap(6)
         .when(indicatorWidth > 0 && side === "right", node => node.child(indicators))
         .child(div().id("focus-cell-title").min_w(0).px(6).py(1).rounded(3).bg("#80808026").truncate()
-          .font_family("Noto Sans").font_weight(700)
+          .font_family(settings().font_family ?? "JetBrains Mono").font_weight(700)
           .text_size(11).text_color(active ? ACTIVE_BORDER.color : t.foreground).opacity(active ? 1 : 0.55)
           .child(this.headerHovered ? sourceTitle : title))
         .when(indicatorWidth > 0 && side === "left", node => node.child(indicators)));
