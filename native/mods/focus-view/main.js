@@ -486,14 +486,14 @@ export default class FocusView extends View {
       .child(this.button("focus-replace", selected ? "Replace" : "+ Add", () => this.picker(p.cell)))
       .children(SPLITS.map(({ id, direction, icon, label }) =>
         this.button(`focus-split-${id}`, svg(`mods/focus-view/icons/${icon}.svg`).size(14)
-          .text_color(count < MAX_CELLS ? t.foreground : t.dim),
+          .text_color(count < MAX_CELLS ? ACTIVE_BORDER.color : t.dim),
           (_event, cx) => this.change(tree => splitCell(tree, p.cell, direction), cx), count < MAX_CELLS).tooltip(label)))
       .child(this.button("focus-cell-menu", "…", () => openOverlay({ mod: MOD, props: { role: "cell-menu", cell: p.cell }, width: 490, height: 550 })));
     // Equal-width side lanes keep status centered, independent of title length.
     const lane = (position, hasTitle) => h_flex().id(`focus-footer-${position}`).flex_1().min_w(0).overflow_hidden().items_center()
       .when(position === "right", node => node.justify_end())
-      .when(hasTitle, node => node.child(titleGroup))
-      .when(!hasTitle && Boolean(this.headerHovered), node => node.child(controls));
+      .when(hasTitle && !this.headerHovered || !hasTitle && Boolean(this.headerHovered), node => node.child(titleGroup))
+      .when(hasTitle && Boolean(this.headerHovered), node => node.child(controls));
     return v_flex().id("focus-cell-header").track_focus(this.handle).size_full().min_w(0).bg(background).px(6).justify_center()
       .on_hover((hovered, cx) => { this.headerHovered = hovered; cx.notify(); })
       .on_mouse_down("left", () => this.focusCell(p.cell))

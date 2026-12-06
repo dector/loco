@@ -82,6 +82,7 @@ test('split controls use local Lucide icons with directional labels and actions'
     const button = byId(h.view.renderCell(), id);
     assert.equal(button._node.children[0]._node.asset, `mods/focus-view/icons/${icon}.svg`);
     assert.equal(button.styles.tooltip, label);
+    assert.equal(button._node.children[0].styles.text_color, model.ACTIVE_BORDER.color);
     h.click(id);
   }
   assert.equal(model.cells(h.state.tree).length, 5);
@@ -329,7 +330,9 @@ test('title side follows weighted horizontal position, including nested splits',
       side === 'left' ? ['focus-cell-title', 'focus-tab-indicators'] : ['focus-tab-indicators', 'focus-cell-title']);
     h.view.headerHovered = true;
     const hovered = h.view.renderCell();
-    assert.ok(byId(byId(hovered, `focus-footer-${side === 'left' ? 'right' : 'left'}`), 'focus-cell-controls'));
+    assert.ok(byId(byId(hovered, `focus-footer-${side}`), 'focus-cell-controls'));
+    assert.ok(byId(byId(hovered, `focus-footer-${side === 'left' ? 'right' : 'left'}`), 'focus-cell-title'));
+    assert.equal(byId(byId(hovered, `focus-footer-${side}`), 'focus-cell-title'), null);
     assert.ok(byId(byId(hovered, 'focus-footer-center'), 'focus-status-spinner'));
   }
   tree = model.splitCell(tree, right.id, 'down');
