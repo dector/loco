@@ -1,6 +1,6 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
-import { theme, props, layout, layouts, spaces, panes, terminals, run, shared, setShared, openOverlay, closeOverlay, checking, focused, terminalRows, window as appWindow } from "herdr";
+import { theme, props, layout, layouts, spaces, panes, terminals, run, shared, setShared, openOverlay, closeOverlay, checking, focused, terminalRows, nextCommand, window as appWindow } from "herdr";
 import { MOD, ROOT, MAX_CELLS, normalizeLayout, highlightFocus, cells, findCell, selection, splitCell, removeCell, assignCell, reshape, addCell, catalog } from "./model.js";
 
 // Native GPUI only. Cells attach existing terminal sessions; no sessions are spawned,
@@ -8,6 +8,7 @@ import { MOD, ROOT, MAX_CELLS, normalizeLayout, highlightFocus, cells, findCell,
 const FALLBACK = { background: "#15171a", surface: "#1c1f23", foreground: "#e5e7eb", muted: "#a0a5ae", dim: "#858b95", border: "#363b43", accent: "#a7d879", hover: "#ffffff12", popover: "#202328" };
 const PAGE_SIZE = 6;
 const RECENT_KEY = "focus-view.recent-terminals";
+const ACTIVE_KEY = "focus-view.active-terminal";
 
 export default class FocusView extends View {
   options() { return props() ?? {}; }
@@ -20,8 +21,24 @@ export default class FocusView extends View {
     this.page = 0;
     this.filter = "";
     this.handle = cx.focus_handle();
+    if (!this.options().role || this.options().role === "launch") {
+      if (!checking()) {
+        if (shared("layout") === MOD) this.leave();
+        else this.enter();
+      }
+    }
     if (this.options().role === "toolbar" && !checking()) {
+      // Wait until the layout and its terminal views have been mounted. Do not
+      // let the host's default first-pane focus overwrite our saved panel.
+      this.restorePending = true;
+      cx.timer.after(0, () => this.restoreFocus());
       cx.timer.every(250, cx => this.reconcile(cx));
+      cx.spawn(async () => {
+        for (;;) {
+          const command = await nextCommand();
+          if (command === "leave" && shared("layout") === MOD) this.leave();
+        }
+      });
     }
     if (this.options().role === "picker") {
       this.input = InputState.new({ placeholder: "Search every space, tab, terminal, or folder…" });
@@ -88,10 +105,35 @@ export default class FocusView extends View {
     if (typeof previous === "string" && previous !== MOD) setShared("focus-view.return-layout", previous);
     this.close(); run("layout.switch", { name: MOD });
   }
+  saveFocus() {
+    if (checking() || this.restorePending || shared("layout") !== MOD) return;
+    const terminal = focused()?.terminal;
+    if (!terminal || shared(ACTIVE_KEY) === terminal) return;
+    try {
+      if (cells(this.current()).some(cell => selection(cell)?.terminal === terminal)) setShared(ACTIVE_KEY, terminal);
+    } catch { /* Never replace remembered focus from an unrelated/broken layout. */ }
+  }
+  restoreFocus() {
+    if (shared("layout") !== MOD) { this.restorePending = false; return; }
+    const terminal = shared(ACTIVE_KEY);
+    try {
+      const assigned = typeof terminal === "string" && cells(this.current()).some(cell => selection(cell)?.terminal === terminal);
+      if (assigned && terminals().some(item => item.address === terminal && item.state === "live")) {
+        run("pane.focus", { terminal });
+      }
+    } catch (error) {
+      this.error = String(error?.message ?? error);
+    } finally { this.restorePending = false; }
+  }
+  leave() {
+    this.saveFocus();
+    this.close();
+    const previous = shared("focus-view.return-layout");
+    run("layout.switch", { name: typeof previous === "string" && layouts().includes(previous) && previous !== MOD ? previous : "main" });
+  }
   renderLaunch() {
-    return this.dialog("Focus View", "One native canvas. Existing terminals from any space or tab.")
-      .child(div().text_color(this.colors().muted).child("Split cells, drag native dividers, and use + Add to choose a terminal. Source tabs stay unchanged. Whole-tab and mod-pane embedding are not supported by this API."))
-      .child(this.button("focus-enter", "Open Focus View", () => this.enter(), true, true));
+    // mod.open is just the entry point; init switches immediately, no dialog.
+    return div().size_full().bg(this.colors().background);
   }
   remember(terminal) {
     if (!terminal || checking()) return;
@@ -100,6 +142,7 @@ export default class FocusView extends View {
     if (history[0] !== terminal) setShared(RECENT_KEY, [terminal, ...history.filter(value => value !== terminal)].slice(0, 128));
   }
   renderToolbar() {
+    this.saveFocus();
     this.remember(focused()?.terminal);
     const t = this.colors();
     let count = 0;
@@ -111,10 +154,7 @@ export default class FocusView extends View {
         .child(div().flex_1())
         .child(this.button("focus-grid", "Grid", () => openOverlay({ mod: MOD, props: { role: "grid" }, width: 530, height: 370 })))
         .child(this.button("focus-add-cell", "+ Cell", (_event, cx) => this.change(addCell, cx), count < MAX_CELLS))
-        .child(this.button("focus-leave", "Leave focus", () => {
-          const previous = shared("focus-view.return-layout");
-          run("layout.switch", { name: typeof previous === "string" && layouts().includes(previous) && previous !== MOD ? previous : "main" });
-        })))
+        .child(this.button("focus-leave", "Leave focus", () => this.leave())))
       .when(Boolean(this.error), node => node.child(this.errorLine()));
   }
   renderCell() {

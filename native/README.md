@@ -33,7 +33,7 @@ It never edits shipped Herdr files, settings, or source tabs. When personal `key
 
 ## Open
 
-In Herdr, open the command palette (**Ctrl+Shift+P**, **Cmd+Shift+P** on macOS), choose **Focus View: open cross-space terminal board**, then **Open Focus View**.
+In Herdr, open the command palette (**Ctrl+Shift+P**, **Cmd+Shift+P** on macOS), choose **Focus View: open cross-space terminal board**. It switches immediately—there is no confirmation dialog.
 
 Alternatively:
 
@@ -45,7 +45,7 @@ On Windows, prefer the command palette to avoid shell JSON-quoting differences. 
 
 ### Keyboard shortcut
 
-The installer registers **Ctrl+Alt+Shift+O** by default. Install or update on your Herdr desktop machine:
+The installer registers **Ctrl+Alt+Shift+O** by default: outside Focus View it switches directly into the board and restores your last focused terminal panel; inside Focus View it leaves and restores the previous layout (or `main` if unavailable). Install or update on your Herdr desktop machine:
 
 ```sh
 uv run native/install.py
@@ -53,10 +53,13 @@ uv run native/install.py
 
 Start Herdr once first so its personal `keys.json` exists. The installer preserves other bindings, backs up the previous file, and refuses an occupied shortcut. Key changes hot-reload.
 
-Or manually add this entry inside `global` in `~/.config/herdr-app/keys.json` (keep the other entries):
+Or manually merge these bindings into `~/.config/herdr-app/keys.json` (keep the other entries):
 
 ```json
-"ctrl-alt-shift-o": "mod.open:focus-view"
+{
+  "global": { "ctrl-alt-shift-o": "mod.open:focus-view" },
+  "layout:focus-view": { "ctrl-alt-shift-o": "focus-view.leave" }
+}
 ```
 
 ## Controls
@@ -69,7 +72,7 @@ Or manually add this entry inside `global` in `~/.config/herdr-app/keys.json` (k
 - Drag native dividers to resize containers and subdivisions. Herdr saves their sizes.
 - **Grid**: choose 1–4 columns and 1–4 rows. Existing assignments are kept in reading order. Smaller grids that would lose assignments are rejected. Grid replacement deliberately resets custom subdivisions and divider sizes.
 - **+ Cell**: add a blank cell without rebuilding the other cells. Up to 16 cells.
-- **Leave focus**: return to the layout used before the launcher, or `main` if opened directly.
+- **Leave focus**: return to the previous layout, or `main` if unavailable. Your selected terminal panel is remembered and refocused the next time you enter (if it is still assigned and live).
 - Picker: search, hover or ↑/↓ to preview, Enter/click to add, Escape to close; Previous/Next page through long result lists. The preview shows the space/tab, terminal title, folder, and the last 20 output lines; **Refresh** reads a new snapshot without sending input or switching tabs. Output is available only when Herdr has an attached terminal view; otherwise the panel explains the limitation.
 
 The layout itself is the persisted source of truth. Structural edits read the current layout first, including its saved divider weights; there is no stale parallel layout stored in mod state.

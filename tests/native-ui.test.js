@@ -27,18 +27,20 @@ function byId(tree, id) {
   return null;
 }
 const select = n => ({ terminal: `t${n}`, tabId: `tab${n}`, tabName: `Tab ${n}`, spaceName: 'Project', machine: null });
-function harness(role, tree = model.createLayout()) {
+function harness(role, tree = model.createLayout(), overrides = {}) {
   const state = {
-    tree, calls: [], overlays: [], closed: [], timers: [], visible: true, isChecking: false, shared: new Map([['layout', 'focus-view']]),
+    tree, calls: [], overlays: [], closed: [], timers: [], deferred: [], tasks: [], commandWaiters: [], visible: true, isChecking: false, shared: new Map([['layout', 'focus-view']]),
     props: { role, cell: model.cells(tree)[0].id, overlay: 'dialog' },
     spaces: [{ id: 's1', name: 'Project', machine: null, tabs: [{ id: 'tab1', name: 'Tab 1' }, { id: 'tab2', name: 'Tab 2' }] }],
     panes: [{ tab: 'tab1', terminal: 't1', title: 'Agent one' }, { tab: 'tab2', terminal: 't2', title: 'Agent two' }],
     terminals: [{ address: 't1', state: 'live' }, { address: 't2', state: 'live' }],
   };
+  Object.assign(state, overrides);
   const input = { handlers: {}, text: '', on(name, callback) { this.handlers[name] = callback; }, value() { return this.text; }, focus() {} };
   const imports = {
     View: class {}, div: element, h_flex: element, v_flex: element,
     Input: { new: element }, InputState: { new: () => input },
+    nextCommand: () => new Promise(resolve => state.commandWaiters.push(resolve)),
     theme: () => ({}), props: () => state.props, layout: () => state.tree,
     terminalRows: (terminal, from, count) => {
       state.previewReads ??= [];
@@ -56,7 +58,7 @@ function harness(role, tree = model.createLayout()) {
     .split('\n').filter(line => !line.startsWith('import ')).join('\n').replace('export default class FocusView', 'return class FocusView');
   const FocusView = new Function(...Object.keys(imports), source)(...Object.values(imports));
   const view = new FocusView();
-  const cx = { focus_handle: () => ({}), notify() {}, stop_propagation() {}, timer: { every: (_ms, callback) => state.timers.push(callback) } };
+  const cx = { spawn: callback => state.tasks.push(callback), focus_handle: () => ({}), notify() {}, stop_propagation() {}, timer: { after: (_ms, callback) => state.deferred.push(callback), every: (_ms, callback) => state.timers.push(callback) } };
   view.init(state.props, cx);
   const click = id => {
     const node = byId(view.render(), id);
@@ -122,6 +124,25 @@ test('cell header follows actual terminal focus and clicking its title focuses t
   assert.equal(byId(h.view.render(), 'focus-cell-active'), null);
   byId(h.view.render(), 'focus-cell-header').events.on_mouse_down({}, h.cx);
   assert.deepEqual(h.state.calls.at(-1), { command: 'pane.focus', args: { terminal: 't1' } });
+});
+
+test('shortcut leave command returns to previous layout and ignores stale toolbar commands', async () => {
+  const h = harness('toolbar');
+  h.state.shared.set('focus-view.return-layout', 'terminals');
+  assert.equal(h.state.tasks.length, 1);
+  h.state.tasks[0]();
+  h.state.commandWaiters.shift()('leave');
+  await Promise.resolve();
+  assert.deepEqual(h.state.calls.at(-1), { command: 'layout.switch', args: { name: 'terminals' } });
+  h.state.shared.set('layout', 'main');
+  h.state.commandWaiters.shift()('leave');
+  await Promise.resolve();
+  assert.equal(h.state.calls.length, 1);
+  h.state.shared.set('layout', 'focus-view');
+  h.state.shared.set('focus-view.return-layout', 'deleted');
+  h.state.commandWaiters.shift()('leave');
+  await Promise.resolve();
+  assert.deepEqual(h.state.calls.at(-1), { command: 'layout.switch', args: { name: 'main' } });
 });
 
 test('native empty cell opens the actual cross-space picker', () => {
@@ -225,11 +246,49 @@ test('lifecycle reconciliation is skipped in checks, while hidden, or in another
   h.state.visible = true; h.state.tree = { id: 'main' }; h.view.reconcile(h.cx);
   assert.equal(h.state.calls.length, 0);
 });
-test('native launch and leave return to the original layout without changing keys or source tabs', () => {
-  const h = harness('launch'); h.state.shared.set('layout', 'terminals');
-  h.click('focus-enter');
+test('leaving and reopening restores the selected panel, not the host default', () => {
+  const tree = model.createLayout(2, 1, [select(1), select(2)]);
+  const first = harness('toolbar', tree);
+  first.state.deferred.shift()();
+  first.state.focused = { terminal: 't2' };
+  first.view.render();
+  assert.equal(first.state.shared.get('focus-view.active-terminal'), 't2');
+  first.view.leave();
+  first.state.shared.set('layout', 'main');
+  const entry = harness(undefined, tree, { shared: first.state.shared, focused: { terminal: 'unrelated' } });
+  assert.equal(entry.state.shared.get('focus-view.active-terminal'), 't2');
+  entry.state.shared.set('layout', 'focus-view');
+  const returned = harness('toolbar', tree, { shared: entry.state.shared, focused: { terminal: 't1' } });
+  returned.view.render();
+  assert.equal(returned.state.shared.get('focus-view.active-terminal'), 't2');
+  returned.state.deferred.shift()();
+  assert.deepEqual(returned.state.calls, [{ command: 'pane.focus', args: { terminal: 't2' } }]);
+});
+test('focus restoration ignores deleted or unavailable terminals and runs only inside Focus View', () => {
+  const tree = model.createLayout(1, 1, [select(1)]);
+  for (const [saved, current, terminals] of [
+    ['t2', 'focus-view', [{ address: 't2', state: 'live' }]],
+    ['t1', 'focus-view', [{ address: 't1', state: 'closed' }]],
+    ['t1', 'main', [{ address: 't1', state: 'live' }]],
+  ]) {
+    const h = harness('toolbar', tree, { shared: new Map([['layout', current], ['focus-view.active-terminal', saved]]), terminals });
+    h.state.deferred.shift()();
+    assert.equal(h.state.calls.length, 0);
+  }
+});
+test('entry point does not switch layouts during native checks', () => {
+  const h = harness(undefined, model.createLayout(), { isChecking: true, shared: new Map([['layout', 'main']]) });
+  assert.equal(h.state.calls.length, 0);
+  assert.equal(h.state.closed.length, 0);
+});
+
+test('hotkey entry switches immediately with no confirmation and leave restores the original layout', () => {
+  const h = harness(undefined, model.createLayout(), { shared: new Map([['layout', 'terminals']]) });
+  assert.equal(byId(h.view.render(), 'focus-enter'), null);
+  assert.deepEqual(h.state.closed, ['dialog']);
   assert.equal(h.state.shared.get('focus-view.return-layout'), 'terminals');
   assert.deepEqual(h.state.calls.at(-1), { command: 'layout.switch', args: { name: 'focus-view' } });
+  h.state.shared.set('layout', 'focus-view');
   h.state.props.role = 'toolbar'; h.click('focus-leave');
   assert.deepEqual(h.state.calls.at(-1), { command: 'layout.switch', args: { name: 'terminals' } });
 });

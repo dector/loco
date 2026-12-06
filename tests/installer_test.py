@@ -47,6 +47,7 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         installed = json.loads(keys.read_text())
         self.assertEqual(installed["global"]["ctrl-alt-shift-o"], "mod.open:focus-view")
+        self.assertEqual(installed["layout:focus-view"]["ctrl-alt-shift-o"], "focus-view.leave")
         self.assertEqual(installed["global"]["ctrl-p"], "app.palette")
         self.assertEqual(installed["terminal"], {"ctrl-c": "send:test"})
         backups = list((self.home / "focus-view-backups").glob("*/keys.json"))

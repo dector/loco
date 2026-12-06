@@ -75,7 +75,14 @@ def install(argv=None):
             action = "mod.open:focus-view"
             if chord in bindings and bindings[chord] != action:
                 parser.error(f"{chord} already has a binding; keys.json was left untouched")
+            context = keys.setdefault("layout:focus-view", {})
+            if not isinstance(context, dict):
+                raise ValueError("expected layout:focus-view bindings to be an object")
+            leave_action = "focus-view.leave"
+            if chord in context and context[chord] != leave_action:
+                parser.error(f"{chord} already has a Focus View binding; keys.json was left untouched")
             bindings[chord] = action
+            context[chord] = leave_action
             keys_text = json.dumps(keys, indent=2) + "\n"
         except (ValueError, OSError) as error:
             parser.error(f"Cannot update keys.json; left untouched: {error}")
@@ -161,7 +168,7 @@ def install(argv=None):
         finally:
             if temporary_keys is not None and temporary_keys.exists():
                 temporary_keys.unlink()
-        print("Shortcut: Ctrl+Alt+Shift+O opens Focus View.")
+        print("Shortcut: Ctrl+Alt+Shift+O opens Focus View; inside it, returns to the previous layout.")
     print("Installed:", destination)
     print("Layout:", layout)
     print("In Herdr: open the command palette and select 'Focus View: open cross-space terminal board'.")
