@@ -1,0 +1,228 @@
+// Pure native layout JSON. No host state or source-tab mutation.
+export const MOD = 'focus-view';
+export const ROOT = 'herdr-focus-root';
+export const MAX_CELLS = 16;
+let sequence = 0;
+const clone = value => JSON.parse(JSON.stringify(value));
+const uid = kind => `fv-${kind}-${Date.now().toString(36)}-${sequence++}`;
+const border = () => ({ width: 1, color: 'border' });
+const sizing = ['size', 'min', 'max'];
+function transferSize(from, to) {
+  const values = Object.fromEntries(sizing.filter(key => Object.hasOwn(from, key)).map(key => [key, clone(from[key])]));
+  for (const key of sizing) delete to[key];
+  return Object.assign(to, values);
+}
+function neutralSize(node) {
+  for (const key of sizing) delete node[key];
+  node.size = { weight: 1 };
+  return node;
+}
+function normalizeSelection(value) {
+  if (value === null) return null;
+  if (!value || typeof value.terminal !== 'string' || !value.terminal.trim()) throw new Error('Selection requires a terminal address');
+  for (const key of ['tabName', 'spaceName']) if (typeof value[key] !== 'string') throw new Error(`Selection requires ${key}`);
+  for (const key of ['tabId', 'machine']) if (value[key] !== null && typeof value[key] !== 'string') throw new Error(`Selection requires ${key} (string or null)`);
+  const { terminal, tabId, tabName, spaceName, machine } = value;
+  return { terminal, tabId, tabName, spaceName, machine };
+}
+const group = (type, children, id = uid('split')) => ({ id, type, resizable: true, divider: border(), children });
+export function newCell(value = null) {
+  const chosen = normalizeSelection(value);
+  const id = uid('cell');
+  return {
+    id, type: 'column', resizable: false, border: border(),
+    children: [
+      { id: `${id}-header`, type: 'block', size: { px: 36 }, content: { mod: MOD, props: { role: 'cell', cell: id, selection: chosen } } },
+      { id: `${id}-body`, type: 'block', content: chosen ? { terminal: chosen.terminal } : { mod: MOD, props: { role: 'empty', cell: id } } },
+    ],
+  };
+}
+function isCell(node) { return node?.type === 'column' && node.id?.startsWith('fv-cell-'); }
+export function cells(layout) {
+  const result = [];
+  function walk(node) {
+    if (isCell(node)) result.push(node);
+    else for (const child of node?.children || []) walk(child);
+  }
+  walk(layout);
+  return result;
+}
+export function findCell(layout, id) { return cells(layout).find(cell => cell.id === id); }
+export function selection(cell) { return cell?.children?.[0]?.content?.props?.selection ?? null; }
+function dimensions(columns, rows) {
+  if (![columns, rows].every(n => Number.isInteger(n) && n >= 1 && n <= 4)) throw new Error('Grid columns and rows must be integers from 1 to 4');
+}
+function boardGrid(columns, rows, entries) {
+  return group('column', Array.from({ length: rows }, (_, row) => group('row', entries.slice(row * columns, (row + 1) * columns))), 'fv-board');
+}
+export function createLayout(columns = 2, rows = 2, selections = []) {
+  dimensions(columns, rows);
+  if (!Array.isArray(selections) || selections.length > columns * rows) throw new Error('Selections exceed grid capacity');
+  const entries = Array.from({ length: columns * rows }, (_, i) => newCell(selections[i] ?? null));
+  const layout = {
+    id: ROOT, type: 'column', title: 'Focus view', resizable: false,
+    children: [
+      { id: 'fv-toolbar', type: 'block', size: { px: 44 }, content: { mod: MOD, props: { role: 'toolbar' } } },
+      boardGrid(columns, rows, entries),
+    ],
+  };
+  assertFocus(layout);
+  return layout;
+}
+export function assertFocus(layout) {
+  const fail = message => { throw new Error(`Invalid focus layout: ${message}`); };
+  if (!layout || layout.id !== ROOT || layout.title !== 'Focus view' || layout.type !== 'column' || Object.hasOwn(layout, 'titlebar')) fail('expected Focus view root and native titlebar');
+  if (layout.children?.length !== 2 || layout.children[0]?.id !== 'fv-toolbar' || layout.children[0]?.type !== 'block' || layout.children[0]?.content?.mod !== MOD || layout.children[0]?.content?.props?.role !== 'toolbar' || layout.children[1]?.id !== 'fv-board') fail('expected toolbar followed by fv-board');
+  const ids = new Set();
+  const seen = new Set();
+  let count = 0;
+  function walk(node, inCell = false) {
+    if (!node || typeof node.id !== 'string' || !node.id || ids.has(node.id)) fail('node IDs must be unique');
+    ids.add(node.id);
+    if (node.size && !(Object.keys(node.size).length === 1 && ['px', 'weight'].some(key => Number.isFinite(node.size[key]) && node.size[key] > 0))) fail('invalid node size');
+    for (const key of ['min', 'max']) if (node[key] !== undefined && (!Number.isFinite(node[key]) || node[key] < 0)) fail(`invalid ${key}`);
+    if (node.min !== undefined && node.max !== undefined && node.min > node.max) fail('min exceeds max');
+    if (isCell(node)) {
+      if (inCell || node.children?.length !== 2) fail('malformed cell');
+      count++;
+      const [header, body] = node.children;
+      if (header.type !== 'block' || header.size?.px !== 36 || header.content?.mod !== MOD || header.content?.props?.role !== 'cell' || header.content.props.cell !== node.id || !Object.hasOwn(header.content.props, 'selection')) fail('malformed cell header');
+      const value = normalizeSelection(header.content.props.selection);
+      if (value) {
+        if (seen.has(value.terminal)) fail(`duplicate terminal ${value.terminal}; a terminal can appear only once`);
+        seen.add(value.terminal);
+        if (body.content?.terminal !== value.terminal || Object.keys(body.content).length !== 1) fail('terminal body does not match header selection');
+      } else if (body.content?.mod !== MOD || body.content?.props?.role !== 'empty' || body.content?.props?.cell !== node.id) fail('malformed empty body');
+      if (body.type !== 'block') fail('malformed cell body');
+    }
+    if (['row', 'column'].includes(node.type)) {
+      if (node.resizable !== (!isCell(node) && node.id !== ROOT) || !Array.isArray(node.children) || !node.children.length) fail('splits must be resizable; toolbar and cell headers must be fixed');
+      for (const child of node.children) walk(child, inCell || isCell(node));
+    } else if (node.type !== 'block' || !node.content || node.children) fail('unsupported node');
+    else if (!inCell && node.id !== 'fv-toolbar') fail('unexpected block outside a cell');
+  }
+  walk(layout);
+  if (count < 1 || count > MAX_CELLS) fail(`expected 1–${MAX_CELLS} cells`);
+  return layout;
+}
+// Native remove_slot() deliberately leaves authored containers intact when a
+// terminal ends. Repair only our own recognizable cells, then validate strictly.
+// This also upgrades the older resizable-header format without rebuilding sizes.
+export function normalizeLayout(layout) {
+  const result = clone(layout);
+  if (!result || result.id !== ROOT || result.title !== 'Focus view' || result.type !== 'column') {
+    assertFocus(result);
+  }
+  if (result.resizable === true || result.resizable === undefined) result.resizable = false;
+  for (const cell of cells(result)) {
+    const header = cell.children?.[0];
+    const owned = header?.type === 'block' && header.content?.mod === MOD &&
+      header.content?.props?.role === 'cell' && header.content.props.cell === cell.id &&
+      Object.hasOwn(header.content.props, 'selection');
+    if (!owned) continue;
+    const legacy = cell.resizable === true || cell.resizable === undefined;
+    if (legacy) {
+      cell.resizable = false;
+      if (Number.isFinite(header.size?.px) && header.size.px > 0) header.size = { px: 36 };
+    }
+    if (cell.children.length === 1) {
+      normalizeSelection(header.content.props.selection);
+      header.content.props.selection = null;
+      cell.children.push({ id: `${cell.id}-body`, type: 'block', content: { mod: MOD, props: { role: 'empty', cell: cell.id } } });
+    }
+  }
+  return assertFocus(result);
+}
+function editable(layout, id) {
+  const result = normalizeLayout(layout);
+  if (id !== undefined && !findCell(result, id)) throw new Error(`Focus cell not found: ${id}`);
+  return result;
+}
+function replace(node, id, replacement) {
+  node.children = node.children.map(child => child.id === id ? replacement : (child.children && replace(child, id, replacement), child));
+}
+function finish(layout) { assertFocus(layout); return layout; }
+export function assignCell(layout, id, value) {
+  const result = editable(layout, id);
+  const cell = findCell(result, id);
+  const chosen = normalizeSelection(value);
+  cell.children[0].content.props.selection = chosen;
+  cell.children[1].content = chosen ? { terminal: chosen.terminal } : { mod: MOD, props: { role: 'empty', cell: id } };
+  return finish(result);
+}
+export function splitCell(layout, id, direction) {
+  const result = editable(layout, id);
+  const type = ({ right: 'row', down: 'column', x: 'row', y: 'column', horizontal: 'row', vertical: 'column' })[direction];
+  if (!type) throw new Error('Split direction must be right or down');
+  if (cells(result).length >= MAX_CELLS) throw new Error(`Focus view supports at most ${MAX_CELLS} cells`);
+  const cell = findCell(result, id);
+  const wrapper = transferSize(cell, group(type, [cell, newCell()]));
+  // The old outer size belongs to the wrapper. Child sizes now describe a new
+  // axis and must not inherit fixed pixels or constraints from that old slot.
+  neutralSize(cell);
+  neutralSize(wrapper.children[1]);
+  replace(result.children[1], id, wrapper);
+  return finish(result);
+}
+export function removeCell(layout, id) {
+  const result = editable(layout, id);
+  if (cells(result).length === 1) return assignCell(result, id, null);
+  function prune(node) {
+    if (node.id === id) return null;
+    if (isCell(node)) return node;
+    const previousLength = node.children.length;
+    node.children = node.children.map(prune).filter(Boolean);
+    if (!node.children.length) return null;
+    // Collapse only a subdivision that just lost a sibling, not unrelated
+    // pre-existing one-child containers whose axis may carry distinct sizing.
+    if (node.id !== 'fv-board' && previousLength > 1 && node.children.length === 1) return transferSize(node, node.children[0]);
+    return node;
+  }
+  result.children[1] = prune(result.children[1]);
+  return finish(result);
+}
+export function reshape(layout, columns, rows) {
+  dimensions(columns, rows);
+  const result = editable(layout);
+  const entries = cells(result);
+  const occupied = entries.filter(cell => selection(cell));
+  const capacity = columns * rows;
+  if (occupied.length > capacity) throw new Error(`Grid has ${capacity} cells but ${occupied.length} are occupied; reshape would lose terminals`);
+  const retained = [...occupied, ...entries.filter(cell => !selection(cell))].slice(0, capacity);
+  while (retained.length < capacity) retained.push(newCell());
+  retained.forEach(neutralSize);
+  result.children[1] = transferSize(result.children[1], boardGrid(columns, rows, retained));
+  return finish(result);
+}
+export function addCell(layout) {
+  const result = editable(layout);
+  if (cells(result).length >= MAX_CELLS) throw new Error(`Focus view supports at most ${MAX_CELLS} cells`);
+  const board = result.children[1];
+  // Retain every existing split (including dragged sizes) inside a stable board.
+  const previous = neutralSize({ ...board, id: uid('split') });
+  previous.size.weight = cells(result).length;
+  result.children[1] = transferSize(board, group('row', [previous, newCell()], 'fv-board'));
+  return finish(result);
+}
+export function catalog(spaces, panes, terminals, query = '') {
+  const live = new Map(terminals.map(terminal => [terminal.address, terminal]));
+  const needle = query.trim().toLowerCase();
+  const matches = values => values.filter(value => value != null).join(' ').toLowerCase().includes(needle);
+  const result = [];
+  for (const space of spaces) for (const tab of space.tabs || []) {
+    const members = panes.filter(pane => pane.tab === tab.id);
+    const unsupportedCount = members.filter(pane => pane.terminal == null).length;
+    const allChoices = members.filter(pane => pane.terminal != null).map(pane => {
+      const terminal = live.get(pane.terminal);
+      return {
+        terminal: pane.terminal, tabId: tab.id, tabName: tab.name || '', spaceName: space.name || '', machine: space.machine ?? null,
+        title: pane.title || terminal?.title || '', cwd: pane.cwd || terminal?.cwd || '',
+        ...(!terminal || terminal.state !== 'live' ? { unavailable: true } : {}),
+      };
+    });
+    const tabMatches = matches([space.name, space.machine, tab.name]);
+    const choices = tabMatches ? allChoices : allChoices.filter(choice => matches([choice.terminal, choice.title, choice.cwd]));
+    if (!needle || tabMatches || choices.length) result.push({ space, tab, choices, unsupportedCount });
+  }
+  return result;
+}

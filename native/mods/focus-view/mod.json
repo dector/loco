@@ -1,0 +1,13 @@
+{
+  "title": "Focus View",
+  "place": "none",
+  "overlay": { "width": 540, "height": 280 },
+  "palette": [
+    {
+      "title": "Focus View: open cross-space terminal board",
+      "command": "mod.open",
+      "args": { "name": "focus-view" },
+      "words": "grid split resize workspace tabs spaces focus"
+    }
+  ]
+}

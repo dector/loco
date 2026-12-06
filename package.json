@@ -1,0 +1,12 @@
+{
+  "name": "herdr-focus-view",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "test:installer": "python3 -m unittest discover -s tests -p '*_test.py'",
+    "check:native": "python3 tests/check-native.py",
+    "bundle": "python3 native/bundle.py"
+  }
+}

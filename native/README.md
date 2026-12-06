@@ -1,0 +1,99 @@
+# Focus View — native Herdr mod
+
+A single native view for existing terminals across spaces and tabs. JavaScript GPUI + JSON layout; no HTML, browser, server, port, or Rust build.
+
+## Install on your desktop
+
+Run this **on the computer running the Herdr desktop app**, not an isolated agent VM. Use [uv](https://docs.astral.sh/uv/) (or Python 3.9+) and have `herdr-app` on PATH. If this folder is in a VM, copy the `native` folder out first, or unpack the `dist/herdr-focus-view.zip` bundle on your desktop.
+
+```sh
+uv run install.py
+```
+
+From the repository root:
+
+```sh
+uv run native/install.py
+# Update an existing installation:
+uv run native/install.py --update
+```
+
+PEP 723 metadata declares Python 3.9+ and no dependencies. uv can provision Python if needed; no manual virtual environment or package installation is required. Keep the script beside its `mods/` and `layouts/` folders—running only a remotely fetched script is not supported. Plain `python3 install.py` also still works.
+
+The installer checks the mod with your actual Herdr binary **before installation**, then installs only:
+
+```
+~/.config/herdr-app/mods/focus-view/
+~/.config/herdr-app/layouts/focus-view.json
+```
+
+`HERDR_APP_HOME` is respected; `--home PATH` selects another app home. Existing copies are refused unless you explicitly pass `--update`. Updates back up the previous mod code and preserve the current layout, assignments, and split sizes. Both install artifacts are staged before code is replaced; layout-install failures restore the previous code (or remove the new mod on a first install). `--skip-check` is available only as an explicit escape hatch; do not use it to bypass a real compatibility failure.
+
+It never edits shipped Herdr files, settings, key bindings, or source tabs. Mods are trusted native application code: review before installing.
+
+## Open
+
+In Herdr, open the command palette (**Ctrl+Shift+P**, **Cmd+Shift+P** on macOS), choose **Focus View: open cross-space terminal board**, then **Open Focus View**.
+
+Alternatively:
+
+```sh
+herdr-app do layout.switch '{"name":"focus-view"}'
+```
+
+On Windows, prefer the command palette to avoid shell JSON-quoting differences. Changes to personal mod/layout files hot-reload. Use `herdr-app status` to inspect errors if the new entry does not appear.
+
+## Controls
+
+- **+ Add** in an empty cell: searchable picker across all spaces, tabs, and connected machines.
+- **Replace**: switch that cell's terminal.
+- **↔ / ↕**: split side by side / top and bottom; subdivisions can themselves split.
+- **…**: explicit split actions, clear the terminal while keeping its cell, or remove the cell and collapse its parent subdivision.
+- Drag native dividers to resize containers and subdivisions. Herdr saves their sizes.
+- **Grid**: choose 1–4 columns and 1–4 rows. Existing assignments are kept in reading order. Smaller grids that would lose assignments are rejected. Grid replacement deliberately resets custom subdivisions and divider sizes.
+- **+ Cell**: add a blank cell without rebuilding the other cells. Up to 16 cells.
+- **Leave focus**: return to the layout used before the launcher, or `main` if opened directly.
+- Picker: search, ↑/↓ to select, Enter to add, Escape to close; Previous/Next page through long result lists.
+
+The layout itself is the persisted source of truth. Structural edits read the current layout first, including its saved divider weights; there is no stale parallel layout stored in mod state.
+
+When Herdr removes a confirmed-closed terminal's body, its cell is recovered as an empty cell with the same identity; the rest of the board stays editable. While visible, the toolbar checks once per second and writes only when a repair is needed. Actions also recover immediately, so there is no wait before Replace/Clear/Remove. This is separate from an offline terminal whose body is still present: that assignment is retained for reconnect.
+
+Older Focus View layouts automatically migrate resizable cell headers to fixed headers without rebuilding their grid, assignments, or divider sizes. Only the toolbar/cell fixed-header flags and legacy header height are canonicalized. Unrecognized corruption is reported, not silently rebuilt.
+
+## What the native API can and cannot do
+
+**This version composes live terminal panes, not entire tab surfaces.** A multi-pane tab lists each terminal separately. Its original layout is not moved, changed, or reproduced. Tabs containing only native mod panes appear as unsupported, not as fake terminal previews. Missing/offline terminals are disabled in the picker; already selected cells retain their address and offer Replace/Clear when a source becomes unavailable.
+
+A terminal can appear once in this Focus View. Duplicate selections are rejected to avoid competing sizes within the board. The original source pane still exists: this is another view of the **same running terminal**, not a separate shell or independent copy. Its program has one grid size, governed by Herdr/core's multi-view size ownership.
+
+Clear/remove/leave actions never run `pane.close`, `tab.close`, `terminal.kill`, or any process command. Existing source tabs keep running. Standard pane split/close/zoom shortcuts do not apply to composition blocks; use this view's controls.
+
+For **whole tabs**, including their split topology and mod panes, Herdr needs additional Rust renderer/model support. That is not included here.
+
+## Compatibility and validation
+
+Validated with **Herdr app 0.1.20** using its actual `herdr-app check` command, including all view branches. APIs were checked against upstream commit `a5b0c75000d0c23e2afbc55d096daf085b7a4982`. Your installed `AGENTS.md`, `herdr.d.ts`, and `gpui-kit.d.ts` remain authoritative. Earlier versions are not guaranteed compatible.
+
+Automated checks are not a full native visual/input test. This VM has no running Herdr desktop/GPU session; real terminal input, sizing, drag feel, and machine reconnect behavior still need a smoke test in your app.
+
+Useful commands on your desktop:
+
+```sh
+herdr-app check ~/.config/herdr-app/mods/focus-view
+herdr-app status
+herdr-app shot focus-view.png
+```
+
+If needed, switch back through the command palette or run `herdr-app do layout.switch '{"name":"main"}'`. Herdr's emergency reset is **Ctrl+Alt+Shift+Escape**.
+
+## Uninstall
+
+Leave Focus View first. Back up `layouts/focus-view.json` if you want to keep your assignments, then remove only `mods/focus-view/` and `layouts/focus-view.json` from your app home. Do not remove any spaces or tabs. Previous code copies, if updated, are under `focus-view-backups/`.
+
+## Sources
+
+- [Official layout/mod guide](https://github.com/herdrdev/herdr-app/blob/master/defaults/AGENTS.md)
+- [Native API declarations](https://github.com/herdrdev/herdr-app/blob/master/defaults/herdr.d.ts)
+- [Layout schema](https://github.com/herdrdev/herdr-app/blob/master/src/layout.rs)
+- [Renderer / composition implementation](https://github.com/herdrdev/herdr-app/blob/master/src/window.rs)

@@ -1,0 +1,9 @@
+node_modules/
+test-results/
+__pycache__/
+*.pyc
+native/mods/*/gpui-kit.d.ts
+native/mods/*/jsconfig.json
+dist/
+# Superseded local mock; not part of the native implementation.
+archive/web-prototype/

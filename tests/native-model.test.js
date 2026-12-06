@@ -1,0 +1,273 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { MOD, ROOT, MAX_CELLS, newCell, createLayout, cells, findCell, selection, splitCell, removeCell, assignCell, reshape, addCell, assertFocus, normalizeLayout, catalog } from '../native/mods/focus-view/model.js';
+
+const chosen = n => ({ terminal: `machine/t${n}`, tabId: `tab${n}`, tabName: `Work ${n}`, spaceName: 'Project', machine: 'machine' });
+const addresses = layout => cells(layout).map(selection).filter(Boolean).map(s => s.terminal);
+function freeze(value) {
+  if (value && typeof value === 'object') { Object.freeze(value); Object.values(value).forEach(freeze); }
+  return value;
+}
+function nodes(node) { return [node, ...(node.children || []).flatMap(nodes)]; }
+function safety(layout) {
+  assertFocus(layout);
+  assert.equal(layout.id, ROOT);
+  assert.equal(layout.children[1].id, 'fv-board');
+  assert.equal(layout.title, 'Focus view');
+  assert.equal('titlebar' in layout, false);
+  const all = nodes(layout);
+  assert.equal(new Set(all.map(n => n.id)).size, all.length);
+  for (const node of all) {
+    assert.ok(['row', 'column', 'block'].includes(node.type));
+    if (node.children) assert.equal(node.resizable, !node.id.startsWith('fv-cell-') && node.id !== ROOT);
+    if (node.border) assert.equal(node.border.color, 'border');
+    assert.equal('selection' in node, false);
+    assert.equal('tabId' in node, false);
+  }
+  for (const cell of cells(layout)) {
+    assert.equal(cell.type, 'column');
+    assert.ok(cell.id.startsWith('fv-cell-'));
+    assert.deepEqual(cell.children[0].size, { px: 36 });
+    assert.equal(cell.children[0].content.mod, MOD);
+    assert.equal(cell.children[0].content.props.cell, cell.id);
+    assert.deepEqual(cell.children[1].content, selection(cell) ? { terminal: selection(cell).terminal } : { mod: MOD, props: { role: 'empty', cell: cell.id } });
+  }
+}
+
+test('shipped layout matches the native model and keeps toolbar/header dividers fixed', () => {
+  const layout = JSON.parse(readFileSync(new URL('../native/layouts/focus-view.json', import.meta.url), 'utf8'));
+  safety(layout);
+  assert.equal(layout.resizable, false);
+  assert.ok(cells(layout).every(cell => cell.resizable === false));
+});
+
+test('native terminal-body removal is recovered without losing the cell, siblings, or saved sizes', () => {
+  const source = createLayout(2, 1, [chosen(1), chosen(2)]);
+  const cell = cells(source)[0];
+  cell.size = { weight: 3 }; cell.min = 90;
+  source.children[1].children[0].size = { px: 350 };
+  const headerId = cell.children[0].id;
+  // Exactly what native remove_slot(bodyId) does: keep the authored container.
+  cell.children.splice(1, 1);
+  const before = JSON.stringify(source);
+  assert.throws(() => assertFocus(source), /malformed cell/);
+  const recovered = normalizeLayout(freeze(source));
+  const fixed = findCell(recovered, cell.id);
+  assert.equal(fixed.children[0].id, headerId);
+  assert.equal(fixed.children[1].id, `${cell.id}-body`);
+  assert.equal(selection(fixed), null);
+  assert.deepEqual(fixed.size, { weight: 3 });
+  assert.equal(fixed.min, 90);
+  assert.deepEqual(recovered.children[1].children[0].size, { px: 350 });
+  assert.deepEqual(addresses(recovered), [chosen(2).terminal]);
+  assert.equal(JSON.stringify(source), before);
+  assert.deepEqual(normalizeLayout(recovered), recovered);
+  for (const operation of [
+    tree => assignCell(tree, cell.id, chosen(3)), tree => assignCell(tree, cell.id, null),
+    tree => removeCell(tree, cell.id), tree => splitCell(tree, cell.id, 'right'),
+    tree => reshape(tree, 2, 2), addCell,
+  ]) assert.doesNotThrow(() => safety(operation(source)));
+});
+
+test('legacy saved layouts upgrade only fixed-header flags while keeping assignments and divider sizes', () => {
+  const old = createLayout(2, 2, [chosen(1), chosen(2)]);
+  old.resizable = true;
+  for (const cell of cells(old)) cell.resizable = true;
+  cells(old)[0].children[0].size = { px: 58 };
+  cells(old)[0].size = { weight: 7 };
+  old.children[1].children[0].size = { px: 290 };
+  const before = JSON.stringify(old);
+  const upgraded = normalizeLayout(freeze(old));
+  safety(upgraded);
+  assert.deepEqual(addresses(upgraded), addresses(old));
+  assert.deepEqual(cells(upgraded).map(cell => cell.id), cells(old).map(cell => cell.id));
+  assert.deepEqual(cells(upgraded)[0].size, { weight: 7 });
+  assert.deepEqual(upgraded.children[1].children[0].size, { px: 290 });
+  assert.equal(JSON.stringify(old), before);
+  assert.deepEqual(normalizeLayout(upgraded), upgraded);
+  assert.doesNotThrow(() => addCell(old));
+});
+
+test('recovery does not paper over unrelated layout corruption', () => {
+  const damaged = createLayout(1, 1, [chosen(1)]);
+  const cell = cells(damaged)[0];
+  cell.children.splice(1, 1);
+  cell.children[0].content.mod = 'another-mod';
+  assert.throws(() => normalizeLayout(damaged));
+  assert.throws(() => normalizeLayout({ id: 'another-layout' }), /Invalid focus layout/);
+});
+
+test('all sixteen native grid dimensions have row-major selections and safe schema', () => {
+  for (let columns = 1; columns <= 4; columns++) for (let rows = 1; rows <= 4; rows++) {
+    const selections = Array.from({ length: columns * rows }, (_, i) => chosen(i));
+    const layout = createLayout(columns, rows, freeze(selections));
+    safety(layout);
+    assert.equal(cells(layout).length, columns * rows);
+    assert.deepEqual(addresses(layout), selections.map(s => s.terminal));
+    assert.equal(layout.children[1].children.length, rows);
+    assert.ok(layout.children[1].children.every(row => row.children.length === columns));
+  }
+});
+
+test('cells, assignment and selection are isolated from the input', () => {
+  assert.equal(selection(newCell()), null);
+  const source = freeze(createLayout());
+  const id = cells(source)[0].id;
+  const input = freeze({ ...chosen(1), title: 'not persisted' });
+  const assigned = assignCell(source, id, input);
+  assert.equal(selection(findCell(source, id)), null);
+  assert.deepEqual(selection(findCell(assigned, id)), chosen(1));
+  assert.notEqual(selection(findCell(assigned, id)), input);
+  assert.deepEqual(cells(assignCell(freeze(assigned), id, null)).map(selection), [null, null, null, null]);
+  safety(assigned);
+});
+
+test('duplicate terminal guard covers create, assign and malformed layouts', () => {
+  assert.throws(() => createLayout(2, 1, [chosen(1), chosen(1)]), /duplicate terminal/i);
+  const layout = freeze(createLayout(2, 1, [chosen(1)]));
+  assert.throws(() => assignCell(layout, cells(layout)[1].id, chosen(1)), /duplicate terminal/i);
+  assert.doesNotThrow(() => assignCell(layout, cells(layout)[0].id, chosen(1)));
+});
+
+test('splits preserve stable IDs, reading order, source and dragged sizing', () => {
+  for (const direction of ['right', 'down']) {
+    const source = createLayout(2, 1, [chosen(1), chosen(2)]);
+    const first = cells(source)[0];
+    first.size = { weight: 3 }; first.min = 70; first.max = 900;
+    const before = JSON.stringify(source);
+    const result = splitCell(freeze(source), first.id, direction);
+    assert.equal(JSON.stringify(source), before);
+    assert.deepEqual(cells(result).map(c => selection(c)?.terminal || null), [chosen(1).terminal, null, chosen(2).terminal]);
+    assert.deepEqual(findCell(result, first.id).size, { weight: 1 });
+    assert.equal(findCell(result, first.id).min, undefined);
+    assert.equal(findCell(result, first.id).max, undefined);
+    const wrapper = nodes(result).find(n => n.children?.[0]?.id === first.id);
+    assert.deepEqual(wrapper.size, { weight: 3 });
+    assert.equal(wrapper.min, 70);
+    safety(result);
+  }
+});
+
+test('remove collapses nested splits without losing parent slot sizing; last becomes empty', () => {
+  let layout = createLayout(1, 1, [chosen(1)]);
+  const id = cells(layout)[0].id;
+  layout = splitCell(layout, id, 'right');
+  const wrapper = layout.children[1].children[0].children[0];
+  wrapper.size = { px: 640 }; wrapper.min = 120;
+  const blank = cells(layout)[1].id;
+  const removed = removeCell(freeze(layout), blank);
+  assert.deepEqual(findCell(removed, id).size, { px: 640 });
+  assert.equal(findCell(removed, id).min, 120);
+  assert.deepEqual(addresses(removed), [chosen(1).terminal]);
+  const empty = removeCell(freeze(removed), id);
+  assert.equal(cells(empty).length, 1);
+  assert.equal(cells(empty)[0].id, id);
+  assert.equal(selection(cells(empty)[0]), null);
+  safety(empty);
+});
+
+test('collapsing a subdivision clears child size constraints when its parent had none', () => {
+  let layout = createLayout(2, 1);
+  const first = cells(layout)[0].id;
+  layout = splitCell(layout, first, 'down');
+  const old = findCell(layout, first);
+  old.size = { px: 360 }; old.min = 200; old.max = 450;
+  const remove = cells(layout)[1].id;
+  const result = removeCell(layout, remove);
+  assert.equal(findCell(result, first).size, undefined);
+  assert.equal(findCell(result, first).min, undefined);
+  assert.equal(findCell(result, first).max, undefined);
+});
+
+test('removing each cell retains every other selection in reading order', () => {
+  const layout = freeze(createLayout(4, 4, Array.from({ length: 16 }, (_, i) => chosen(i))));
+  for (const cell of cells(layout)) {
+    const result = removeCell(layout, cell.id);
+    assert.deepEqual(addresses(result), addresses(layout).filter(address => address !== selection(cell).terminal));
+    safety(result);
+  }
+});
+
+test('reshape compacts assigned cells in reading order, preserves IDs, resets sizes and never loses terminals', () => {
+  let layout = createLayout(4, 2);
+  const ids = cells(layout).map(c => c.id);
+  layout = assignCell(layout, ids[1], chosen(1));
+  layout = assignCell(layout, ids[6], chosen(2));
+  findCell(layout, ids[6]).size = { weight: 7 };
+  const before = JSON.stringify(layout);
+  freeze(layout);
+  assert.throws(() => reshape(layout, 1, 1), /lose terminals/);
+  for (let columns = 1; columns <= 4; columns++) for (let rows = 1; rows <= 4; rows++) {
+    if (columns * rows < 2) continue;
+    const result = reshape(layout, columns, rows);
+    assert.deepEqual(addresses(result), [chosen(1).terminal, chosen(2).terminal]);
+    assert.deepEqual(cells(result).slice(0, 2).map(c => c.id), [ids[1], ids[6]]);
+    assert.deepEqual(findCell(result, ids[6]).size, { weight: 1 });
+    safety(result);
+  }
+  assert.equal(JSON.stringify(layout), before);
+});
+
+test('add appends blank column while preserving existing splits and board ID', () => {
+  const layout = createLayout(2, 2, [chosen(1), chosen(2)]);
+  layout.children[1].size = { weight: 4 };
+  layout.children[1].children[0].size = { px: 240 };
+  const result = addCell(freeze(layout));
+  assert.deepEqual(cells(result).slice(0, 4), cells(layout));
+  assert.equal(selection(cells(result)[4]), null);
+  assert.equal(result.children[1].type, 'row');
+  assert.deepEqual(result.children[1].size, { weight: 4 });
+  assert.deepEqual(result.children[1].children[0].children, layout.children[1].children);
+  assert.deepEqual(result.children[1].children[0].size, { weight: 4 });
+  assert.equal(result.children[1].children[0].min, undefined);
+  safety(result);
+});
+
+test('validation, missing IDs and max capacity fail without mutating input', () => {
+  for (const args of [[0, 1], [1, 5], [1.5, 1], ['2', 2], [NaN, 1]]) assert.throws(() => createLayout(...args), /integers/);
+  const full = freeze(createLayout(4, 4));
+  assert.equal(cells(full).length, MAX_CELLS);
+  assert.throws(() => addCell(full), /at most 16/);
+  assert.throws(() => splitCell(full, cells(full)[0].id, 'right'), /at most 16/);
+  for (const op of [removeCell, assignCell, splitCell]) assert.throws(() => op(full, 'missing', null), /not found/);
+  assert.throws(() => splitCell(createLayout(), cells(full)[0].id, 'diagonal'), /not found/);
+  const malformed = createLayout();
+  malformed.id = 'other';
+  assert.throws(() => assertFocus(malformed), /root/);
+  assert.throws(() => addCell(malformed), /root/);
+  const duplicate = createLayout();
+  duplicate.children[1].id = duplicate.children[0].id;
+  assert.throws(() => assertFocus(duplicate));
+  const bad = createLayout();
+  bad.children[1].resizable = false;
+  assert.throws(() => assertFocus(bad), /resizable/);
+});
+
+test('catalog includes all tabs across spaces, unsupported mods and unavailable terminals without changing source tabs', () => {
+  const spaces = freeze([
+    { id: 's1', name: 'Local repo', machine: null, tabs: [{ id: 'a', name: 'Build' }, { id: 'b', name: 'Mods' }, { id: 'c', name: 'Empty' }] },
+    { id: 's2', name: 'Remote repo', machine: 'server', tabs: [{ id: 'd', name: 'Deploy' }] },
+  ]);
+  const panes = freeze([
+    { tab: 'a', terminal: 't1', title: 'Compiler', cwd: '/src/widget' },
+    { tab: 'b', terminal: null, mod: 'notes', title: 'Notes' },
+    { tab: 'd', terminal: 'server/t2', title: 'Release', cwd: '/srv/app' },
+    { tab: 'd', terminal: 'server/t3', title: 'Stopped', cwd: '/srv/old' },
+    { tab: 'other', terminal: 'elsewhere', title: 'Unrelated' },
+  ]);
+  const terminals = freeze([{ address: 't1', state: 'live' }, { address: 'server/t3', state: 'exited' }]);
+  const before = JSON.stringify({ spaces, panes, terminals });
+  const result = catalog(spaces, panes, terminals);
+  assert.equal(result.length, 4);
+  assert.equal(result[1].unsupportedCount, 1);
+  assert.deepEqual(result[1].choices, []);
+  assert.deepEqual(result[2].choices, []);
+  assert.equal(result[0].choices[0].unavailable, undefined);
+  assert.ok(result[3].choices.every(choice => choice.unavailable));
+  assert.equal(result[3].choices[0].machine, 'server');
+  for (const query of [' SERVER ', 'Remote repo', 'deploy', '/srv/app', 'Release', 'Compiler', 'widget', 'Build']) assert.ok(catalog(spaces, panes, terminals, query).length > 0);
+  assert.equal(catalog(spaces, panes, terminals, 'notes-does-not-exist').length, 0);
+  assert.equal(catalog(spaces, panes, terminals, 'Mods')[0].unsupportedCount, 1);
+  assert.equal(JSON.stringify({ spaces, panes, terminals }), before);
+});

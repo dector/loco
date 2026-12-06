@@ -1,0 +1,202 @@
+{
+  "id": "herdr-focus-root",
+  "type": "column",
+  "title": "Focus view",
+  "resizable": false,
+  "children": [
+    {
+      "id": "fv-toolbar",
+      "type": "block",
+      "size": {
+        "px": 44
+      },
+      "content": {
+        "mod": "focus-view",
+        "props": {
+          "role": "toolbar"
+        }
+      }
+    },
+    {
+      "id": "fv-board",
+      "type": "column",
+      "resizable": true,
+      "divider": {
+        "width": 1,
+        "color": "border"
+      },
+      "children": [
+        {
+          "id": "fv-split-mxbv4710-4",
+          "type": "row",
+          "resizable": true,
+          "divider": {
+            "width": 1,
+            "color": "border"
+          },
+          "children": [
+            {
+              "id": "fv-cell-mxbv4710-0",
+              "type": "column",
+              "resizable": false,
+              "border": {
+                "width": 1,
+                "color": "border"
+              },
+              "children": [
+                {
+                  "id": "fv-cell-mxbv4710-0-header",
+                  "type": "block",
+                  "size": {
+                    "px": 36
+                  },
+                  "content": {
+                    "mod": "focus-view",
+                    "props": {
+                      "role": "cell",
+                      "cell": "fv-cell-mxbv4710-0",
+                      "selection": null
+                    }
+                  }
+                },
+                {
+                  "id": "fv-cell-mxbv4710-0-body",
+                  "type": "block",
+                  "content": {
+                    "mod": "focus-view",
+                    "props": {
+                      "role": "empty",
+                      "cell": "fv-cell-mxbv4710-0"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "id": "fv-cell-mxbv4710-1",
+              "type": "column",
+              "resizable": false,
+              "border": {
+                "width": 1,
+                "color": "border"
+              },
+              "children": [
+                {
+                  "id": "fv-cell-mxbv4710-1-header",
+                  "type": "block",
+                  "size": {
+                    "px": 36
+                  },
+                  "content": {
+                    "mod": "focus-view",
+                    "props": {
+                      "role": "cell",
+                      "cell": "fv-cell-mxbv4710-1",
+                      "selection": null
+                    }
+                  }
+                },
+                {
+                  "id": "fv-cell-mxbv4710-1-body",
+                  "type": "block",
+                  "content": {
+                    "mod": "focus-view",
+                    "props": {
+                      "role": "empty",
+                      "cell": "fv-cell-mxbv4710-1"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "fv-split-mxbv4710-5",
+          "type": "row",
+          "resizable": true,
+          "divider": {
+            "width": 1,
+            "color": "border"
+          },
+          "children": [
+            {
+              "id": "fv-cell-mxbv4710-2",
+              "type": "column",
+              "resizable": false,
+              "border": {
+                "width": 1,
+                "color": "border"
+              },
+              "children": [
+                {
+                  "id": "fv-cell-mxbv4710-2-header",
+                  "type": "block",
+                  "size": {
+                    "px": 36
+                  },
+                  "content": {
+                    "mod": "focus-view",
+                    "props": {
+                      "role": "cell",
+                      "cell": "fv-cell-mxbv4710-2",
+                      "selection": null
+                    }
+                  }
+                },
+                {
+                  "id": "fv-cell-mxbv4710-2-body",
+                  "type": "block",
+                  "content": {
+                    "mod": "focus-view",
+                    "props": {
+                      "role": "empty",
+                      "cell": "fv-cell-mxbv4710-2"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "id": "fv-cell-mxbv4710-3",
+              "type": "column",
+              "resizable": false,
+              "border": {
+                "width": 1,
+                "color": "border"
+              },
+              "children": [
+                {
+                  "id": "fv-cell-mxbv4710-3-header",
+                  "type": "block",
+                  "size": {
+                    "px": 36
+                  },
+                  "content": {
+                    "mod": "focus-view",
+                    "props": {
+                      "role": "cell",
+                      "cell": "fv-cell-mxbv4710-3",
+                      "selection": null
+                    }
+                  }
+                },
+                {
+                  "id": "fv-cell-mxbv4710-3-body",
+                  "type": "block",
+                  "content": {
+                    "mod": "focus-view",
+                    "props": {
+                      "role": "empty",
+                      "cell": "fv-cell-mxbv4710-3"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
