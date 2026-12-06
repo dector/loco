@@ -657,6 +657,15 @@ export default class FocusView extends View {
       setShared("focus-view.active-cell", this.options().cell);
       run("pane.focus", { terminal: entry.choice.terminal });
       setShared(ACTIVE_KEY, entry.choice.terminal);
+      // The assignment replaces the terminal body. Focus again through the
+      // surviving toolbar after it mounts, rather than only the source pane.
+      const cell = this.options().cell;
+      const terminal = entry.choice.terminal;
+      this.afterMount(() => {
+        if (shared("layout") !== MOD || shared(CELL_KEY) !== cell) return;
+        if (selection(findCell(this.current(), cell))?.terminal !== terminal) return;
+        run(`${MOD}.focus-cell:${cell}`);
+      });
     }
   }
   move(delta, cx) {

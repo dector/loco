@@ -724,6 +724,11 @@ test('New Terminal leads the picker and uses the first cell tab project, not the
   assert.equal(model.panelTabs(cell)[0].terminal, 't1');
   assert.equal(model.selection(cell).terminal, 'new-term');
   assert.deepEqual(h.state.calls.at(-1), { command: 'pane.focus', args: { terminal: 'new-term' } });
+  h.state.deferred.shift()();
+  assert.equal(h.state.calls.at(-1).command, `focus-view.focus-cell:${cell.id}`);
+  h.state.props.role = 'toolbar';
+  h.view.focusCell(cell.id);
+  assert.deepEqual(h.state.calls.at(-1), { command: 'pane.focus', args: { terminal: 'new-term' } });
 });
 
 test('New Terminal is disabled without a project and stops attaching after dismissal', () => {
