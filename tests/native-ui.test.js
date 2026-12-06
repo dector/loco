@@ -116,9 +116,47 @@ test('panel dots switch only that panel and focus the selected session', () => {
   assert.deepEqual(byId(footer, 'focus-tab-1')._node.children, ['●']);
   h.click('focus-tab-0');
   assert.equal(model.selection(model.cells(h.state.tree)[0]).terminal, 't1');
+  assert.equal(h.state.calls.at(-1).command, 'layout.set', 'focus waits for the replacement body to mount');
+  h.state.deferred.pop()();
   assert.deepEqual(h.state.calls.at(-1), { command: 'pane.focus', args: { terminal: 't1' } });
   h.view.headerHovered = true;
   assert.ok(byId(h.view.renderCell(), 'focus-tab-indicators'));
+});
+
+test('tab switching preserves the active border while focus is between terminal views', () => {
+  let tree = model.createLayout(1, 1, [select(1)]);
+  const id = model.cells(tree)[0].id;
+  tree = model.addTab(tree, id, select(2));
+  const h = harness('cell', tree, { focused: { terminal: 't2' } });
+  h.view.cycleTab(-1, id);
+  h.state.focused = null; // outgoing body detached; replacement not mounted yet
+  h.view.syncFocusBorder();
+  assert.equal(h.view.activeCell().id, id);
+  assert.equal(model.findCell(h.state.tree, id).border.color, model.ACTIVE_BORDER.color);
+  assert.equal(byId(h.view.renderCell(), 'focus-cell-title').styles.opacity, 1);
+  assert.equal(h.state.calls.filter(call => call.command === 'layout.set').length, 1);
+  h.state.deferred.pop()();
+  assert.deepEqual(h.state.calls.at(-1), { command: 'pane.focus', args: { terminal: 't1' } });
+  h.state.focused = { terminal: 't1' };
+  h.view.syncFocusBorder();
+  assert.equal(model.findCell(h.state.tree, id).border.color, model.ACTIVE_BORDER.color);
+});
+
+test('rapid tab switching discards stale deferred focus and does not refocus after leaving', () => {
+  let tree = model.createLayout(1, 1, [select(1)]);
+  const id = model.cells(tree)[0].id;
+  tree = model.addTab(tree, id, select(2));
+  const h = harness('cell', tree, { focused: { terminal: 't2' } });
+  h.view.cycleTab(-1, id);
+  h.view.cycleTab(1, id);
+  h.state.deferred.shift()();
+  assert.equal(h.state.calls.filter(call => call.command === 'pane.focus').length, 0);
+  h.state.deferred.shift()();
+  assert.deepEqual(h.state.calls.at(-1), { command: 'pane.focus', args: { terminal: 't2' } });
+  h.view.cycleTab(-1, id);
+  h.state.shared.set('layout', 'main');
+  h.state.deferred.shift()();
+  assert.equal(h.state.calls.filter(call => call.command === 'pane.focus').length, 1);
 });
 
 test('tab commands wrap, handle empty tabs, and ignore hidden windows and zoom', async () => {
@@ -131,6 +169,7 @@ test('tab commands wrap, handle empty tabs, and ignore hidden windows and zoom',
   h.state.commandWaiters.shift()('tab-next');
   await Promise.resolve();
   assert.equal(model.selection(model.cells(h.state.tree)[0]).terminal, 't1');
+  h.state.deferred.pop()();
   assert.equal(h.state.calls.at(-1).args.terminal, 't1');
   h.state.calls = [];
   h.state.visible = false;
@@ -772,6 +811,7 @@ test('tab cycling from an empty cell stays in that cell rather than the previous
   assert.equal(h.state.overlays.length, 0, 'do not zoom the stale terminal');
   h.view.cycleTab(1);
   assert.equal(model.selection(model.findCell(h.state.tree, id)).terminal, 't2');
+  h.state.deferred.pop()();
   assert.deepEqual(h.state.calls.at(-1), { command: 'pane.focus', args: { terminal: 't2' } });
 });
 

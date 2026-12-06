@@ -10,6 +10,7 @@ const RECENT_KEY = "focus-view.recent-terminals";
 const ACTIVE_KEY = "focus-view.active-terminal";
 const CELL_KEY = "focus-view.active-cell";
 const EMPTY_KEY = "focus-view.empty-focus";
+const TAB_FOCUS_KEY = "focus-view.tab-focus";
 const ZOOM_KEY = "focus-view.panel-zoom";
 
 export default class FocusView extends View {
@@ -23,6 +24,7 @@ export default class FocusView extends View {
     this.page = 0;
     this.filter = "";
     this.handle = cx.focus_handle();
+    this.afterMount = callback => cx.timer.after(0, callback);
     this.focusOwner = `${Date.now()}-${Math.random()}`;
     if (!this.options().role || this.options().role === "launch") {
       if (!checking()) {
@@ -35,6 +37,7 @@ export default class FocusView extends View {
       // let the host's default first-pane focus overwrite our saved panel.
       setShared("focus-view.toolbar-open", false);
       setShared(EMPTY_KEY, null);
+      setShared(TAB_FOCUS_KEY, null);
       this.restorePending = true;
       cx.timer.after(0, () => {
         if (shared("layout") === MOD) run("layout.resize", { id: "fv-toolbar", px: 4 });
@@ -132,6 +135,9 @@ export default class FocusView extends View {
     if (!tree) {
       try { tree = this.current(); } catch { return undefined; }
     }
+    const pending = shared(TAB_FOCUS_KEY);
+    const switching = pending && findCell(tree, pending.cell);
+    if (switching && (selection(switching)?.terminal ?? null) === pending.terminal) return switching;
     let empty = shared(EMPTY_KEY);
     // focused() can still describe the last terminal when a script handle owns
     // the keyboard. The owning view releases this override on host focus loss.
@@ -149,6 +155,7 @@ export default class FocusView extends View {
     const cell = findCell(this.current(), id);
     if (!cell) return;
     const terminal = selection(cell)?.terminal;
+    setShared(TAB_FOCUS_KEY, null);
     if (terminal) {
       setShared(EMPTY_KEY, null);
       run("pane.focus", { terminal });
@@ -201,10 +208,28 @@ export default class FocusView extends View {
       const cell = id ? findCell(tree, id) : this.activeCell(tree) ?? findCell(tree, shared(CELL_KEY));
       if (!cell || panelTabs(cell).length < 2) return;
       const next = switchTab(tree, cell.id, delta);
-      setShared("focus-view.active-cell", cell.id);
+      const target = findCell(next, cell.id);
+      const terminal = selection(target)?.terminal ?? null;
+      const pending = { cell: cell.id, terminal, token: `${this.focusOwner}-${this.tabFocusSequence = (this.tabFocusSequence ?? 0) + 1}` };
+      setShared(CELL_KEY, cell.id);
+      setShared(EMPTY_KEY, null);
+      setShared(TAB_FOCUS_KEY, pending);
+      // normalizeLayout resets borders. Author the active border into this same
+      // update so a focus-driven render need not replace the new view again.
+      target.border = { ...ACTIVE_BORDER };
       run("layout.set", { layout: next });
-      const terminal = selection(findCell(next, cell.id))?.terminal;
-      if (!terminal || terminals().some(item => item.address === terminal && item.state === "live")) this.focusCell(cell.id);
+      // layout.set replaces the terminal body; pane.focus before mounting can
+      // target the source pane (or the outgoing view) instead of the new body.
+      this.afterMount(() => {
+        if (shared(TAB_FOCUS_KEY)?.token !== pending.token) return;
+        this.attempt(() => {
+          if (shared("layout") !== MOD || !appWindow()?.visible || shared(ZOOM_KEY)?.overlay) return;
+          const current = findCell(this.current(), cell.id);
+          if (!current || (selection(current)?.terminal ?? null) !== terminal) return;
+          if (!terminal || terminals().some(item => item.address === terminal && item.state === "live")) this.focusCell(cell.id);
+        });
+        if (shared(TAB_FOCUS_KEY)?.token === pending.token) setShared(TAB_FOCUS_KEY, null);
+      });
     });
   }
   restoreZoom(overlay) {
