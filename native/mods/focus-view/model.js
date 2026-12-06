@@ -198,9 +198,16 @@ export function restorePanelVisibility(layout, visibility) {
   walk(result.children[1]);
   return result;
 }
-// Project the authored split tree into board coordinates. Navigation stays in
-// this composition: empty/offline cells are not keyboard destinations.
+// Project the authored split tree into board coordinates, including empty cells.
+export function directionalCell(layout, id, direction, live) {
+  return directionalTarget(layout, id, direction, box => !box.terminal || live.has(box.terminal))?.id ?? null;
+}
+// Retained for callers that explicitly want terminal-only navigation.
 export function directionalTerminal(layout, terminal, direction, live) {
+  const id = cells(layout).find(cell => selection(cell)?.terminal === terminal)?.id;
+  return directionalTarget(layout, id, direction, box => box.terminal && live.has(box.terminal))?.terminal ?? null;
+}
+function directionalTarget(layout, id, direction, eligible) {
   const axis = { left: 0, right: 0, up: 1, down: 1 }[direction];
   if (axis === undefined) return null;
   const result = normalizeLayout(layout);
@@ -208,7 +215,7 @@ export function directionalTerminal(layout, terminal, direction, live) {
   function walk(node, x, y, width, height) {
     if (node.hidden) return;
     if (isCell(node)) {
-      boxes.push({ terminal: selection(node)?.terminal, x, y, width, height });
+      boxes.push({ id: node.id, terminal: selection(node)?.terminal, x, y, width, height });
       return;
     }
     const children = (node.children || []).filter(child => !child.hidden);
@@ -222,20 +229,20 @@ export function directionalTerminal(layout, terminal, direction, live) {
     }
   }
   walk(result.children[1], 0, 0, 1, 1);
-  const from = boxes.find(box => box.terminal === terminal);
+  const from = boxes.find(box => box.id === id);
   if (!from) return null;
   const sign = direction === 'left' || direction === 'up' ? -1 : 1;
   const center = box => axis === 0 ? box.x + box.width / 2 : box.y + box.height / 2;
   const cross = box => axis === 0 ? [box.y, box.y + box.height] : [box.x, box.x + box.width];
   const [start, end] = cross(from);
-  const candidates = boxes.filter(box => box !== from && box.terminal && live.has(box.terminal) && sign * (center(box) - center(from)) > 1e-9)
+  const candidates = boxes.filter(box => box !== from && eligible(box) && sign * (center(box) - center(from)) > 1e-9)
     .map(box => {
       const [a, b] = cross(box);
       return { box, aligned: Math.min(end, b) - Math.max(start, a) > 1e-9,
         distance: Math.abs(center(box) - center(from)), cross: Math.abs((a + b - start - end) / 2) };
     });
   candidates.sort((a, b) => Number(b.aligned) - Number(a.aligned) || a.distance - b.distance || a.cross - b.cross);
-  return candidates[0]?.box.terminal ?? null;
+  return candidates[0]?.box ?? null;
 }
 function editable(layout, id) {
   const result = normalizeLayout(layout);

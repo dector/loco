@@ -1,13 +1,15 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { theme, props, layout, layouts, spaces, panes, terminals, run, shared, setShared, openOverlay, closeOverlay, checking, focused, terminalRows, nextCommand, window as appWindow } from "herdr";
-import { MOD, ROOT, MAX_CELLS, PANEL_RADIUS, ACTIVE_BORDER, normalizeLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, catalog, directionalTerminal, restorePanelVisibility, panelTabs, activeTab, addTab, switchTab, removeTab } from "./model.js";
+import { MOD, ROOT, MAX_CELLS, PANEL_RADIUS, ACTIVE_BORDER, normalizeLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, catalog, directionalCell, restorePanelVisibility, panelTabs, activeTab, addTab, switchTab, removeTab } from "./model.js";
 
 // Native GPUI only. Cells attach existing terminal sessions; no sessions are spawned,
 // moved, killed, or relabelled by this mod.
 const PAGE_SIZE = 6;
 const RECENT_KEY = "focus-view.recent-terminals";
 const ACTIVE_KEY = "focus-view.active-terminal";
+const CELL_KEY = "focus-view.active-cell";
+const EMPTY_KEY = "focus-view.empty-focus";
 const ZOOM_KEY = "focus-view.panel-zoom";
 
 export default class FocusView extends View {
@@ -21,6 +23,7 @@ export default class FocusView extends View {
     this.page = 0;
     this.filter = "";
     this.handle = cx.focus_handle();
+    this.focusOwner = `${Date.now()}-${Math.random()}`;
     if (!this.options().role || this.options().role === "launch") {
       if (!checking()) {
         if (shared("layout") === MOD) this.leave();
@@ -31,6 +34,7 @@ export default class FocusView extends View {
       // Wait until the layout and its terminal views have been mounted. Do not
       // let the host's default first-pane focus overwrite our saved panel.
       setShared("focus-view.toolbar-open", false);
+      setShared(EMPTY_KEY, null);
       this.restorePending = true;
       cx.timer.after(0, () => {
         if (shared("layout") === MOD) run("layout.resize", { id: "fv-toolbar", px: 4 });
@@ -74,6 +78,7 @@ export default class FocusView extends View {
   close(cx) {
     const id = this.options().overlay;
     if (cx) {
+      if (shared(EMPTY_KEY)?.owner === this.focusOwner) setShared(EMPTY_KEY, null);
       // View.close(cx) is the host lifecycle hook, including when a native
       // pane/tab-close shortcut dismisses our dialog. Do not recursively close.
       if (this.options().role === "zoom-footer" && shared(ZOOM_KEY)?.overlay === id) setShared(ZOOM_KEY, null);
@@ -123,9 +128,43 @@ export default class FocusView extends View {
     if (typeof previous === "string" && previous !== MOD) setShared("focus-view.return-layout", previous);
     this.close(); run("layout.switch", { name: MOD });
   }
+  activeCell(tree) {
+    if (!tree) {
+      try { tree = this.current(); } catch { return undefined; }
+    }
+    let empty = shared(EMPTY_KEY);
+    // focused() can still describe the last terminal when a script handle owns
+    // the keyboard. The owning view releases this override on host focus loss.
+    if (empty?.owner === this.focusOwner && !this.handle.is_focused()) {
+      setShared(EMPTY_KEY, null);
+      empty = null;
+    }
+    const emptyCell = empty && findCell(tree, empty.cell);
+    if (emptyCell && !selection(emptyCell)) return emptyCell;
+    if (empty) setShared(EMPTY_KEY, null);
+    const terminal = focused()?.terminal;
+    return terminal ? cells(tree).find(cell => selection(cell)?.terminal === terminal) : undefined;
+  }
+  focusCell(id) {
+    const cell = findCell(this.current(), id);
+    if (!cell) return;
+    const terminal = selection(cell)?.terminal;
+    if (terminal) {
+      setShared(EMPTY_KEY, null);
+      run("pane.focus", { terminal });
+      setShared(ACTIVE_KEY, terminal);
+    } else {
+      // A real GPUI focus target removes keyboard input from the old terminal.
+      this.handle.focus();
+      setShared(EMPTY_KEY, { cell: id, owner: this.focusOwner });
+    }
+    setShared(CELL_KEY, id);
+  }
   saveFocus() {
     if (checking() || this.restorePending || shared("layout") !== MOD) return;
-    const terminal = focused()?.terminal;
+    const cell = this.activeCell();
+    if (cell && shared(CELL_KEY) !== cell.id) setShared(CELL_KEY, cell.id);
+    const terminal = cell && selection(cell)?.terminal;
     if (!terminal || shared(ACTIVE_KEY) === terminal) return;
     try {
       if (cells(this.current()).some(cell => selection(cell)?.terminal === terminal)) setShared(ACTIVE_KEY, terminal);
@@ -135,6 +174,8 @@ export default class FocusView extends View {
     if (shared("layout") !== MOD) { this.restorePending = false; return; }
     const terminal = shared(ACTIVE_KEY);
     try {
+      const remembered = findCell(this.current(), shared(CELL_KEY));
+      if (remembered && !selection(remembered)) { this.focusCell(remembered.id); return; }
       const assigned = typeof terminal === "string" && cells(this.current()).some(cell => selection(cell)?.terminal === terminal);
       if (assigned && terminals().some(item => item.address === terminal && item.state === "live")) {
         run("pane.focus", { terminal });
@@ -146,29 +187,24 @@ export default class FocusView extends View {
   navigate(direction) {
     if (checking() || shared("layout") !== MOD || !appWindow()?.visible || shared(ZOOM_KEY)?.overlay) return;
     this.attempt(() => {
+      const tree = this.current();
       const live = new Set(terminals().filter(item => item.state === "live").map(item => item.address));
-      const target = directionalTerminal(this.current(), focused()?.terminal, direction, live);
-      if (target) {
-        run("pane.focus", { terminal: target });
-        setShared(ACTIVE_KEY, target);
-      }
+      const from = this.activeCell(tree) ?? cells(tree)[0];
+      const target = directionalCell(tree, from.id, direction, live);
+      if (target) this.focusCell(target);
     });
   }
   cycleTab(delta, id) {
     if (checking() || shared("layout") !== MOD || !appWindow()?.visible || shared(ZOOM_KEY)?.overlay) return;
     this.attempt(() => {
       const tree = this.current();
-      const cell = id ? findCell(tree, id) : cells(tree).find(cell => selection(cell)?.terminal === focused()?.terminal)
-        ?? findCell(tree, shared("focus-view.active-cell"));
+      const cell = id ? findCell(tree, id) : this.activeCell(tree) ?? findCell(tree, shared(CELL_KEY));
       if (!cell || panelTabs(cell).length < 2) return;
       const next = switchTab(tree, cell.id, delta);
       setShared("focus-view.active-cell", cell.id);
       run("layout.set", { layout: next });
       const terminal = selection(findCell(next, cell.id))?.terminal;
-      if (terminal && terminals().some(item => item.address === terminal && item.state === "live")) {
-        run("pane.focus", { terminal });
-        setShared(ACTIVE_KEY, terminal);
-      }
+      if (!terminal || terminals().some(item => item.address === terminal && item.state === "live")) this.focusCell(cell.id);
     });
   }
   restoreZoom(overlay) {
@@ -190,9 +226,10 @@ export default class FocusView extends View {
     this.attempt(() => {
       const saved = shared(ZOOM_KEY);
       if (saved?.mode === "overview") { this.restoreZoom(); return; }
-      const terminal = saved?.terminal || focused()?.terminal;
-      const cell = cells(this.current()).find(cell => terminal && selection(cell)?.terminal === terminal)
-        ?? findCell(this.current(), shared("focus-view.active-cell"));
+      const tree = this.current();
+      const cell = saved?.terminal ? cells(tree).find(cell => selection(cell)?.terminal === saved.terminal)
+        : this.activeCell(tree) ?? findCell(tree, shared(CELL_KEY));
+      const terminal = cell && selection(cell)?.terminal;
       if (!cell) return;
       const tabs = panelTabs(cell);
       if (tabs.length < 2) return;
@@ -219,8 +256,8 @@ export default class FocusView extends View {
     if (checking() || shared("layout") !== MOD || !appWindow()?.visible) return;
     this.attempt(() => {
       if (shared(ZOOM_KEY)) { this.restoreZoom(); return; }
-      const terminal = focused()?.terminal;
-      const cell = cells(this.current()).find(cell => terminal && selection(cell)?.terminal === terminal);
+      const cell = this.activeCell();
+      const terminal = cell && selection(cell)?.terminal;
       if (!cell || !terminals().some(item => item.address === terminal && item.state === "live")) return;
       const header = cell.children.find(child => child.content?.props?.role === "cell");
       // A second view of the same session, above the unchanged board. Never
@@ -271,8 +308,8 @@ export default class FocusView extends View {
     if (checking() || shared("layout") !== MOD || !appWindow()?.visible) return;
     const original = layout();
     if (original?.id !== ROOT) return;
-    const terminal = focused()?.terminal;
-    const border = cell => terminal && selection(cell)?.terminal === terminal ? ACTIVE_BORDER : { width: ACTIVE_BORDER.width, color: "border" };
+    const active = this.activeCell(original)?.id;
+    const border = cell => cell.id === active ? ACTIVE_BORDER : { width: ACTIVE_BORDER.width, color: "border" };
     if (!cells(original).some(cell => cell.radius !== PANEL_RADIUS || cell.border?.color !== border(cell).color || cell.border?.width !== border(cell).width || cell.focus?.border?.color !== ACTIVE_BORDER.color || cell.focus?.border?.width !== ACTIVE_BORDER.width || cell.children?.[0]?.content?.props?.role === "cell" || cell.children?.some(child => child.content?.props?.role === "cell" && [28, 36].includes(child.size?.px)))) return;
     this.attempt(() => {
       const next = normalizeLayout(original);
@@ -305,7 +342,7 @@ export default class FocusView extends View {
     this.syncFocusBorder();
     this.saveFocus();
     this.remember(focused()?.terminal);
-    return div().id("focus-toolbar").size_full().bg(this.colors().chrome)
+    return div().id("focus-toolbar").track_focus(this.handle).size_full().bg(this.colors().chrome)
       .on_mouse_move(event => this.revealToolbar(event));
   }
   renderToolbarPanel() {
@@ -339,18 +376,15 @@ export default class FocusView extends View {
     const header = cell?.children.find(child => child.content?.props?.role === "cell");
     const sourceTitle = selected ? `${sourceSpace?.name ?? selected.spaceName} / ${sourceTab?.name ?? selected.tabName} · ${selected.terminal}${live ? "" : " · unavailable"}` : "Empty cell";
     const title = header?.content.props.name || sourceTitle;
-    const active = Boolean(selected && focused()?.terminal === selected.terminal);
+    const active = cell && this.activeCell()?.id === cell.id;
     const background = t.background;
     // Native text has no letter-spacing API; an en space adds ~50% tracking.
     const spacedTitle = Array.from(title).join("\u2002");
     const tabs = cell ? panelTabs(cell) : [];
     const indicatorWidth = tabs.length > 1 ? tabs.length * 7 + (tabs.length - 1) * 4 : 0;
-    return v_flex().id("focus-cell-header").size_full().min_w(0).bg(background).px(6).justify_center()
+    return v_flex().id("focus-cell-header").track_focus(this.handle).size_full().min_w(0).bg(background).px(6).justify_center()
       .on_hover((hovered, cx) => { this.headerHovered = hovered; cx.notify(); })
-      .on_mouse_down("left", () => {
-        setShared("focus-view.active-cell", p.cell);
-        if (selected) run("pane.focus", { terminal: selected.terminal });
-      })
+      .on_mouse_down("left", () => this.focusCell(p.cell))
       .child(h_flex().relative().items_center().justify_center().min_w(0).w_full().h_full()
         .child(h_flex().id("focus-cell-title-wrap").flex_1().min_w(0).px(6)
           .when(!this.headerHovered, node => node.justify_center())
@@ -376,7 +410,9 @@ export default class FocusView extends View {
   }
   renderEmpty() {
     const t = this.colors();
-    return v_flex().size_full().min_w(0).min_h(0).items_center().justify_center().gap(12).bg(t.background).p(12)
+    this.activeCell();
+    return v_flex().id("focus-empty-cell").track_focus(this.handle).size_full().min_w(0).min_h(0).items_center().justify_center().gap(12).bg(t.background).p(12)
+      .on_mouse_down("left", () => this.focusCell(this.options().cell))
       .child(div().font_semibold().text_size(15).text_color(t.foreground).child("Bring your work here"))
       .child(div().text_size(11).text_color(t.dim).child("Any space. Any tab’s terminal."))
       .child(this.button("focus-add", "+ Add", () => this.picker(this.options().cell), true, true));

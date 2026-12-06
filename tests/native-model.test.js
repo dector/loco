@@ -381,6 +381,29 @@ test('directional navigation follows grids, weights and nested splits without mu
   assert.equal(go(split, chosen(1).terminal, 'right', new Set([chosen(3).terminal])), null);
 });
 
+test('cell navigation includes empty cells, respects hidden/offline cells, and preserves split geometry', async () => {
+  const { directionalCell: go } = await import('../native/mods/focus-view/model.js');
+  const tree = freeze(createLayout(3, 1, [chosen(1), null, chosen(2)]));
+  const [a, empty, b] = cells(tree);
+  const live = new Set(addresses(tree));
+  assert.equal(go(tree, a.id, 'right', live), empty.id);
+  assert.equal(go(tree, empty.id, 'right', live), b.id);
+  assert.equal(go(tree, empty.id, 'left', live), a.id);
+  assert.equal(go(tree, empty.id, 'right', new Set()), null);
+  assert.equal(go(tree, a.id, 'left', live), null);
+  assert.equal(go(tree, 'missing', 'right', live), null);
+  assert.equal(go(tree, a.id, 'invalid', live), null);
+  const hidden = structuredClone(tree);
+  cells(hidden)[1].hidden = true;
+  assert.equal(go(hidden, a.id, 'right', live), b.id);
+  const source = createLayout(2, 1, [chosen(1), chosen(2)]);
+  source.children[1].children[0].children[0].size = { weight: 3 };
+  const split = freeze(splitCell(source, cells(source)[0].id, 'down'));
+  const [top, bottom, right] = cells(split);
+  assert.equal(go(split, top.id, 'down', live), bottom.id);
+  assert.equal(go(split, bottom.id, 'right', live), right.id);
+});
+
 test('legacy cells expose implicit tabs without changing saved metadata', () => {
   const layout = freeze(createLayout(1, 1, [chosen(1)]));
   const id = cells(layout)[0].id;

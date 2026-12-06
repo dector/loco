@@ -51,7 +51,7 @@ function harness(role, tree = model.createLayout(), overrides = {}) {
     },
     checking: () => state.isChecking, focused: () => state.focused ?? null, appWindow: () => ({ visible: state.visible }),
     layouts: () => ['main', 'terminals', 'focus-view'], spaces: () => state.spaces, panes: () => state.panes, terminals: () => state.terminals,
-    run: (command, args) => { state.calls.push({ command, args }); if (command === 'layout.set') state.tree = args.layout; },
+    run: (command, args) => { state.calls.push({ command, args }); if (command === 'layout.set') state.tree = args.layout; if (command === 'pane.focus') state.handleFocused = false; },
     shared: key => state.shared.get(key), setShared: (key, value) => state.shared.set(key, value),
     openOverlay: spec => { state.overlays.push(spec); return `overlay-${state.overlays.length}`; }, closeOverlay: id => state.closed.push(id), ...model,
   };
@@ -59,7 +59,7 @@ function harness(role, tree = model.createLayout(), overrides = {}) {
     .split('\n').filter(line => !line.startsWith('import ')).join('\n').replace('export default class FocusView', 'return class FocusView');
   const FocusView = new Function(...Object.keys(imports), source)(...Object.values(imports));
   const view = new FocusView();
-  const cx = { spawn: callback => state.tasks.push(callback), focus_handle: () => ({}), notify() {}, stop_propagation() {}, timer: { after: (_ms, callback) => state.deferred.push(callback), every: (_ms, callback) => state.timers.push(callback) } };
+  const cx = { spawn: callback => state.tasks.push(callback), focus_handle: () => ({ focus() { state.handleFocused = true; }, is_focused() { return Boolean(state.handleFocused); } }), notify() {}, stop_propagation() {}, timer: { after: (_ms, callback) => state.deferred.push(callback), every: (_ms, callback) => state.timers.push(callback) } };
   view.init(state.props, cx);
   const click = id => {
     const node = byId(state.props.role === 'toolbar' ? view.renderToolbarPanel() : view.render(), id);
@@ -692,6 +692,88 @@ test('hotkey entry switches immediately with no confirmation and leave restores 
   assert.deepEqual(h.state.calls.at(-1), { command: 'layout.switch', args: { name: 'terminals' } });
 });
 
+
+test('navigation focuses empty cells, highlights them, and returns input to a terminal', () => {
+  const tree = model.createLayout(3, 1, [select(1), null, select(2)]);
+  const [left, empty, right] = model.cells(tree);
+  const h = harness('toolbar', tree, { focused: { terminal: 't1' } });
+  h.view.navigate('right');
+  assert.equal(h.state.shared.get('focus-view.active-cell'), empty.id);
+  assert.equal(h.state.handleFocused, true, 'remove keyboard input from the old terminal');
+  assert.deepEqual(h.state.calls, [], 'never send an empty terminal address to pane.focus');
+  h.view.renderToolbar();
+  assert.equal(model.findCell(h.state.tree, empty.id).border.color, model.ACTIVE_BORDER.color);
+  assert.equal(model.findCell(h.state.tree, left.id).border.color, 'border');
+  const writes = h.state.calls.length;
+  h.view.renderToolbar();
+  assert.equal(h.state.calls.length, writes, 'no redundant layout writes');
+  h.view.navigate('right');
+  assert.equal(h.state.shared.get('focus-view.active-cell'), right.id);
+  assert.deepEqual(h.state.calls.at(-1), { command: 'pane.focus', args: { terminal: 't2' } });
+  assert.equal(h.state.handleFocused, false);
+});
+
+test('empty bodies and footers take real focus, and release it on a host terminal click', () => {
+  for (const role of ['empty', 'cell']) {
+    const tree = model.createLayout(2, 1, [null, select(1)]);
+    const [empty, terminal] = model.cells(tree);
+    const h = harness(role, tree, { focused: { terminal: 't1' } });
+    const id = role === 'empty' ? 'focus-empty-cell' : 'focus-cell-header';
+    byId(h.view.render(), id).events.on_mouse_down({}, h.cx);
+    assert.equal(h.view.activeCell().id, empty.id);
+    assert.equal(h.state.handleFocused, true);
+    assert.equal(h.state.calls.length, 0);
+    if (role === 'cell') assert.equal(byId(h.view.render(), 'focus-cell-title').styles.opacity, 1);
+    // The host may still report the same last-terminal address after a click.
+    h.state.handleFocused = false;
+    h.view.render();
+    assert.equal(h.view.activeCell().id, terminal.id);
+    assert.equal(h.state.shared.get('focus-view.empty-focus'), null);
+  }
+});
+
+test('empty focus ownership is cleared when its view closes or its cell is assigned', () => {
+  const h = harness('empty');
+  const id = model.cells(h.state.tree)[0].id;
+  h.view.focusCell(id);
+  h.view.close(h.cx);
+  assert.equal(h.state.shared.get('focus-view.empty-focus'), null);
+  h.view.focusCell(id);
+  h.state.tree = model.assignCell(h.state.tree, id, select(1));
+  h.view.activeCell();
+  assert.equal(h.state.shared.get('focus-view.empty-focus'), null);
+});
+
+test('an entirely empty board supports directional focus and restores the remembered cell', () => {
+  const tree = model.createLayout(2, 2);
+  const entries = model.cells(tree);
+  const h = harness('toolbar', tree);
+  h.view.navigate('right');
+  assert.equal(h.view.activeCell().id, entries[1].id);
+  h.view.navigate('down');
+  assert.equal(h.view.activeCell().id, entries[3].id);
+  h.view.navigate('right');
+  assert.equal(h.view.activeCell().id, entries[3].id, 'stop at the edge');
+  h.view.navigate('left');
+  assert.equal(h.view.activeCell().id, entries[2].id);
+  const reopened = harness('toolbar', tree, { shared: h.state.shared });
+  reopened.view.restoreFocus();
+  assert.equal(reopened.view.activeCell().id, entries[2].id);
+  assert.equal(reopened.state.handleFocused, true);
+});
+
+test('tab cycling from an empty cell stays in that cell rather than the previous terminal', () => {
+  let tree = model.createLayout(2, 1, [select(1), select(2)]);
+  const id = model.cells(tree)[1].id;
+  tree = model.addTab(tree, id);
+  const h = harness('toolbar', tree, { focused: { terminal: 't1' } });
+  h.view.navigate('right');
+  h.view.toggleZoom();
+  assert.equal(h.state.overlays.length, 0, 'do not zoom the stale terminal');
+  h.view.cycleTab(1);
+  assert.equal(model.selection(model.findCell(h.state.tree, id)).terminal, 't2');
+  assert.deepEqual(h.state.calls.at(-1), { command: 'pane.focus', args: { terminal: 't2' } });
+});
 
 test('toolbar receives directional commands and focuses only live board terminals', async () => {
   const h = harness('toolbar', model.createLayout(2, 1, [select(1), select(2)]), { focused: { terminal: 't1' } });
