@@ -174,12 +174,12 @@ test('Exit is last and leaves Focus View via click or search submit', () => {
 
 test('menu indicators distinguish submenus from terminal actions', () => {
   const h = harness('actions');
-  const indicator = index => byId(h.view.renderActions(), `focus-action-indicator-${index}`)._node.children;
-  assert.deepEqual(indicator(0), ['…']);
-  assert.deepEqual(indicator(1), ['>']);
-  assert.deepEqual(indicator(2), ['…']);
+  const indicator = index => byId(h.view.renderActions(), `focus-action-indicator-${index}`)._node.children[0]._node.asset;
+  assert.equal(indicator(0), 'mods/focus-view/icons/ellipsis.svg');
+  assert.equal(indicator(1), 'mods/focus-view/icons/chevron-right.svg');
+  assert.equal(indicator(2), 'mods/focus-view/icons/ellipsis.svg');
   h.click('focus-action-1');
-  assert.deepEqual(indicator(0), ['…']);
+  assert.equal(indicator(0), 'mods/focus-view/icons/ellipsis.svg');
 });
 
 test('Tabs submenu opens with T or click; New Tab uses N or click', () => {
