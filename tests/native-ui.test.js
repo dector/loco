@@ -50,7 +50,7 @@ function harness(role, tree = model.createLayout(), overrides = {}) {
       return rows ? { total: rows.length, rows: rows.slice(from, from + count).map(text => ({ cells: [...text].map(text => ({ text })), wrapped: false })) } : null;
     },
     checking: () => state.isChecking, focused: () => state.focused ?? null, appWindow: () => ({ visible: state.visible }),
-    layouts: () => ['main', 'terminals', 'focus-view'], spaces: () => state.spaces, panes: () => state.panes, terminals: () => state.terminals,
+    layouts: () => ['main', 'terminals', 'focus-view'], spaces: () => state.spaces, panes: () => state.panes, terminals: () => state.terminals, agents: () => state.agents ?? [],
     run: (command, args) => { state.calls.push({ command, args }); if (command === 'layout.set') state.tree = args.layout; if (command === 'pane.focus') state.handleFocused = false; },
     shared: key => state.shared.get(key), setShared: (key, value) => state.shared.set(key, value),
     openOverlay: spec => { state.overlays.push(spec); return `overlay-${state.overlays.length}`; }, closeOverlay: id => state.closed.push(id), ...model,
@@ -74,13 +74,13 @@ test('action dialog uses jk navigation and slash-activated search', () => {
   const h = harness('actions');
   const key = value => h.view.renderActions().events.on_key_down({ key: value }, h.cx);
   assert.equal(h.view.searching, false);
-  key('j'); key('j'); key('k');
-  assert.equal(h.view.at, 0);
+  key('j'); key('k');
+  assert.equal(h.view.at, 1);
   key('/');
   assert.equal(h.view.searching, true);
   key('j');
-  assert.equal(h.view.at, 0, 'jk must remain text while searching');
-  h.input.text = 'ex';
+  assert.equal(h.view.at, 1, 'jk must remain text while searching');
+  h.input.text = 'exit';
   h.input.handlers.change({}, h.cx);
   assert.deepEqual(h.view.actionEntries(), ['Exit']);
   key('escape');
@@ -95,10 +95,10 @@ test('Exit is last and leaves Focus View via click or search submit', () => {
   for (const method of ['click', 'submit']) {
     const h = harness('actions');
     h.state.shared.set('focus-view.return-layout', 'terminals');
-    assert.deepEqual(h.view.actionEntries(), ['New Tab', 'Exit']);
+    assert.deepEqual(h.view.actionEntries(), ['Focus on next (0)', 'New Tab', 'Exit']);
     assert.equal(h.view.actionEntries().at(-1), 'Exit');
-    if (method === 'click') h.click('focus-action-1');
-    else { h.view.at = 1; h.input.handlers.submit({}, h.cx); }
+    if (method === 'click') h.click('focus-action-2');
+    else { h.view.at = 2; h.input.handlers.submit({}, h.cx); }
     assert.deepEqual(h.state.closed, ['dialog']);
     assert.deepEqual(h.state.calls.at(-1), { command: 'layout.switch', args: { name: 'terminals' } });
   }
@@ -109,7 +109,7 @@ test('New Tab appends to the current cell via click and T, but not while searchi
     const tree = model.createLayout(2, 1, [select(1), select(2)]);
     const h = harness('actions', tree);
     const id = h.state.props.cell;
-    if (method === 'click') h.click('focus-action-0');
+    if (method === 'click') h.click('focus-action-1');
     else h.view.renderActions().events.on_key_down({ key: 't' }, h.cx);
     const cell = model.findCell(h.state.tree, id);
     assert.deepEqual(model.panelTabs(cell), [select(1), null]);
@@ -123,6 +123,72 @@ test('New Tab appends to the current cell via click and T, but not while searchi
   h.view.searching = true;
   h.view.renderActions().events.on_key_down({ key: 't' }, h.cx);
   assert.deepEqual(h.state.calls, []);
+});
+
+test('Focus attention serves FIFO episodes across hidden tabs without repeating blocked agents', () => {
+  let tree = model.createLayout(1, 1, [select(1)]);
+  const id = model.cells(tree)[0].id;
+  tree = model.addTab(tree, id, select(2));
+  const h = harness('toolbar', tree, { agents: [
+    { address: 't1', status: 'blocked', since: 10 },
+    { address: 't2', status: 'done', since: 20 },
+  ] });
+  h.view.focusAttention();
+  assert.equal(model.selection(model.findCell(h.state.tree, id)).terminal, 't1');
+  h.state.deferred.splice(0).forEach(callback => callback());
+  h.view.focusAttention();
+  assert.equal(model.selection(model.findCell(h.state.tree, id)).terminal, 't2');
+  h.state.deferred.splice(0).forEach(callback => callback());
+  const calls = h.state.calls.length;
+  h.view.focusAttention();
+  assert.equal(h.state.calls.length, calls);
+  h.state.agents[0].since = 30;
+  h.view.focusAttention();
+  assert.equal(model.selection(model.findCell(h.state.tree, id)).terminal, 't1');
+});
+
+test('attention ignores offline, resolved, and non-board terminals', () => {
+  const h = harness('toolbar', model.createLayout(1, 1, [select(1)]), {
+    agents: [{ address: 't1', status: 'working', since: 1 }, { address: 't2', status: 'blocked', since: 2 }],
+  });
+  h.state.shared.set('focus-view.attention-served', { t1: 'old', deleted: 'old' });
+  h.view.focusAttention();
+  assert.deepEqual(h.state.calls, []);
+  assert.deepEqual(h.state.shared.get('focus-view.attention-served'), {});
+  h.state.agents[0].status = 'blocked';
+  h.state.terminals[0].state = 'closed';
+  h.view.focusAttention();
+  assert.deepEqual(h.state.calls, []);
+});
+
+test('F dispatches attention navigation only outside search', () => {
+  const h = harness('actions', model.createLayout(1, 1, [select(1)]), {
+    agents: [{ address: 't1', status: 'blocked', since: 1 }],
+  });
+  h.view.searching = true;
+  h.view.renderActions().events.on_key_down({ key: 'f' }, h.cx);
+  assert.deepEqual(h.state.calls, []);
+  h.view.searching = false;
+  h.view.renderActions().events.on_key_down({ key: 'f' }, h.cx);
+  assert.deepEqual(h.state.closed, ['dialog']);
+  assert.equal(h.state.calls.at(-1).command, 'focus-view.focus-attention');
+});
+
+test('Focus on next is first, counted live, and disabled when empty', () => {
+  const h = harness('actions', model.createLayout(1, 1, [select(1)]), { theme: { dim: '#555' } });
+  assert.equal(h.view.actionEntries()[0], 'Focus on next (0)');
+  const disabled = byId(h.view.renderActions(), 'focus-action-0');
+  assert.equal(disabled.events.on_click, undefined);
+  assert.equal(disabled.styles.text_color, '#555');
+  h.view.renderActions().events.on_key_down({ key: 'f' }, h.cx);
+  h.view.chooseAction('Focus on next (0)');
+  assert.deepEqual(h.state.calls, []);
+  assert.deepEqual(h.state.closed, []);
+  h.state.agents = [{ address: 't1', status: 'blocked', since: 1 }];
+  assert.equal(h.view.actionEntries()[0], 'Focus on next (1)');
+  assert.equal(typeof byId(h.view.renderActions(), 'focus-action-0').events.on_click, 'function');
+  h.state.shared.set('focus-view.attention-served', { t1: JSON.stringify(['blocked', 1]) });
+  assert.equal(h.view.actionEntries()[0], 'Focus on next (0)');
 });
 
 test('Ctrl+Q exits from the action menu, including while searching', () => {

@@ -260,6 +260,20 @@ export function assignCell(layout, id, value) {
   setActiveSelection(cell, chosen);
   return finish(result);
 }
+// FIFO attention episodes on this board, including inactive panel tabs.
+// A served blocked episode stays consumed until the agent changes state.
+export function attentionQueue(layout, agents, served = {}) {
+  const locations = new Map();
+  for (const cell of cells(layout)) panelTabs(cell).forEach((tab, index) => {
+    if (tab?.terminal && !locations.has(tab.terminal)) locations.set(tab.terminal, { cell: cell.id, index });
+  });
+  return agents.filter(agent => locations.has(agent.address) && ["done", "blocked"].includes(agent.status))
+    .map(agent => ({ terminal: agent.address, ...locations.get(agent.address),
+      token: JSON.stringify([agent.status, agent.since ?? agent.seq ?? null]), since: agent.since ?? 0 }))
+    .filter(item => served[item.terminal] !== item.token)
+    .sort((a, b) => a.since - b.since || a.terminal.localeCompare(b.terminal));
+}
+
 export function addTab(layout, id, value = null) {
   const result = editable(layout, id);
   const cell = findCell(result, id);

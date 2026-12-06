@@ -1,7 +1,7 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
-import { theme, props, layout, layouts, spaces, panes, terminals, run, shared, setShared, openOverlay, closeOverlay, checking, focused, terminalRows, nextCommand, window as appWindow } from "herdr";
-import { MOD, ROOT, MAX_CELLS, PANEL_RADIUS, ACTIVE_BORDER, normalizeLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, catalog, directionalCell, restorePanelVisibility, panelTabs, activeTab, addTab, switchTab, removeTab } from "./model.js";
+import { theme, props, layout, layouts, spaces, panes, terminals, agents, run, shared, setShared, openOverlay, closeOverlay, checking, focused, terminalRows, nextCommand, window as appWindow } from "herdr";
+import { MOD, ROOT, MAX_CELLS, PANEL_RADIUS, ACTIVE_BORDER, normalizeLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, catalog, directionalCell, restorePanelVisibility, panelTabs, activeTab, addTab, switchTab, removeTab, attentionQueue } from "./model.js";
 
 // Native GPUI only. Cells attach existing terminal sessions; no sessions are spawned,
 // moved, killed, or relabelled by this mod.
@@ -12,6 +12,7 @@ const CELL_KEY = "focus-view.active-cell";
 const EMPTY_KEY = "focus-view.empty-focus";
 const TAB_FOCUS_KEY = "focus-view.tab-focus";
 const ZOOM_KEY = "focus-view.panel-zoom";
+const ATTENTION_KEY = "focus-view.attention-served";
 
 export default class FocusView extends View {
   options() { return props() ?? {}; }
@@ -50,6 +51,7 @@ export default class FocusView extends View {
           if (shared("layout") !== MOD) continue;
           if (command === "leave") this.leave();
           else if (command === "toggle-zoom") this.toggleZoom();
+          else if (command === "focus-attention") this.focusAttention();
           else if (command === "toggle-overview") this.toggleOverview();
           else if (command === "actions") {
             const cell = this.activeCell() ?? findCell(this.current(), shared(CELL_KEY));
@@ -212,6 +214,28 @@ export default class FocusView extends View {
       const from = this.activeCell(tree) ?? cells(tree)[0];
       const target = directionalCell(tree, from.id, direction, live);
       if (target) this.focusCell(target);
+    });
+  }
+  focusAttention() {
+    if (checking() || shared("layout") !== MOD || !appWindow()?.visible) return;
+    this.attempt(() => {
+      const tree = this.current();
+      const live = new Set(terminals().filter(item => item.state === "live").map(item => item.address));
+      const reports = agents().filter(agent => live.has(agent.address));
+      const previous = shared(ATTENTION_KEY) ?? {};
+      // Prune resolved/deleted episodes; retain only current board terminals.
+      const board = new Set(cells(tree).flatMap(cell => panelTabs(cell).map(tab => tab?.terminal).filter(Boolean)));
+      const served = Object.fromEntries(reports.filter(agent => board.has(agent.address) && ["done", "blocked"].includes(agent.status)
+        && previous[agent.address]).map(agent => [agent.address, previous[agent.address]]));
+      const next = attentionQueue(tree, reports, served)[0];
+      setShared(ATTENTION_KEY, served);
+      if (!next) return;
+      this.restoreZoom();
+      const cell = findCell(this.current(), next.cell);
+      const delta = next.index - activeTab(cell);
+      if (delta) this.cycleTab(delta, cell.id);
+      else this.focusCell(cell.id);
+      setShared(ATTENTION_KEY, { ...served, [next.terminal]: next.token });
     });
   }
   cycleTab(delta, id) {
@@ -601,12 +625,24 @@ export default class FocusView extends View {
         .child(this.button("focus-page-prev", "Previous", (_event, cx) => { this.page--; this.at = this.page * PAGE_SIZE; cx.notify(); }, this.page > 0))
         .child(this.button("focus-page-next", "Next", (_event, cx) => { this.page++; this.at = this.page * PAGE_SIZE; cx.notify(); }, this.page < pages - 1)));
   }
+  pendingAttention() {
+    const live = new Set(terminals().filter(item => item.state === "live").map(item => item.address));
+    return attentionQueue(this.current(), agents().filter(agent => live.has(agent.address)), shared(ATTENTION_KEY) ?? {});
+  }
+  actionEnabled(label) {
+    return !label?.startsWith("Focus on next") || this.pendingAttention().length > 0;
+  }
   actionEntries() {
-    // Keep Exit last as more actions are added.
-    return ["New Tab", "Exit"].filter(label => label.toLowerCase().includes(this.filter.toLowerCase()));
+    // Attention always leads; Exit always ends the list.
+    return [`Focus on next (${this.pendingAttention().length})`, "New Tab", "Exit"]
+      .filter(label => label.toLowerCase().includes(this.filter.toLowerCase()));
   }
   chooseAction(label) {
-    if (label === "Exit") this.leave();
+    if (!this.actionEnabled(label)) return;
+    if (label?.startsWith("Focus on next")) {
+      this.close();
+      run(`${MOD}.focus-attention`);
+    } else if (label === "Exit") this.leave();
     else if (label === "New Tab") {
       const cell = findCell(this.current(), this.options().cell) ?? this.activeCell() ?? findCell(this.current(), shared(CELL_KEY));
       if (!cell) return;
@@ -621,6 +657,10 @@ export default class FocusView extends View {
     const t = this.colors();
     const entries = this.actionEntries();
     this.at = Math.max(0, Math.min(this.at, entries.length - 1));
+    if (!this.actionEnabled(entries[this.at])) {
+      const enabled = entries.findIndex(label => this.actionEnabled(label));
+      if (enabled >= 0) this.at = enabled;
+    }
     return v_flex().id("focus-actions").track_focus(this.handle).size_full().p(12).gap(4)
       .bg(t.popover).text_color(t.foreground).text_size(12)
       .on_key_down((event, cx) => {
@@ -630,12 +670,17 @@ export default class FocusView extends View {
         } else if (key === "escape") {
           if (this.searching) { this.searching = false; this.handle.focus(); cx.notify(); }
           else this.close();
+        } else if (!this.searching && key === "f") {
+          this.chooseAction("Focus on next");
         } else if (!this.searching && key === "t") {
           this.chooseAction("New Tab");
         } else if (!this.searching && key === "/") {
           this.searching = true; this.input.focus(); cx.notify();
         } else if (key === "down" || key === "up" || (!this.searching && (key === "j" || key === "k"))) {
-          this.at = Math.max(0, Math.min(entries.length - 1, this.at + (key === "down" || key === "j" ? 1 : -1)));
+          const delta = key === "down" || key === "j" ? 1 : -1;
+          for (let index = this.at + delta; index >= 0 && index < entries.length; index += delta) {
+            if (this.actionEnabled(entries[index])) { this.at = index; break; }
+          }
           cx.notify();
         } else if (!this.searching && key === "enter") {
           this.chooseAction(entries[this.at]);
@@ -645,11 +690,12 @@ export default class FocusView extends View {
       .when(this.searching, node => node.child(div().h(30).px(8).bg(t.input)
         .child(Input.new(this.input).size_full().text_size(12).text_color(t.foreground))))
       .children(entries.map((label, index) => div().id(`focus-action-${index}`).px(8).py(6).rounded(4)
-        .bg(index === this.at ? t.selected : t.popover).cursor_pointer()
-        .on_click(() => this.chooseAction(label))
+        .bg(index === this.at && this.actionEnabled(label) ? t.selected : t.popover)
+        .text_color(this.actionEnabled(label) ? t.foreground : t.dim)
+        .when(this.actionEnabled(label), node => node.cursor_pointer().on_click(() => this.chooseAction(label)))
         .child(h_flex().items_center()
           .child(div().flex_1().child(label))
-          .child(div().text_color(t.muted).child(label === "Exit" ? "Ctrl+Q" : "T")))))
+          .child(div().text_color(this.actionEnabled(label) ? t.muted : t.dim).child(label === "Exit" ? "Ctrl+Q" : label === "New Tab" ? "T" : "F")))))
       .when(!entries.length, node => node.child(div().px(8).py(6).text_color(t.muted).child("No matching actions")))
       .child(div().px(8).py(6).text_size(10).text_color(t.dim)
         .child(this.searching ? "Type to filter · Esc navigation" : "j/k navigate · / search · Enter select · Esc close"));
