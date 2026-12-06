@@ -394,6 +394,7 @@ test('active panel changes title opacity without changing footer background', ()
   assert.equal(h.view.render().styles.bg, '#202020');
   assert.equal(byId(h.view.render(), 'focus-cell-title').styles.opacity, 0.8);
   assert.equal(byId(h.view.render(), 'focus-cell-title').styles.text_color, '#eeeeee');
+  assert.equal(byId(h.view.render(), 'focus-cell-title').styles.bg, `${model.ACTIVE_BORDER.color}26`);
   assert.equal(byId(h.view.render(), 'focus-cell-controls'), null);
   byId(h.view.render(), 'focus-cell-header').events.on_hover(true, h.cx);
   byId(h.view.render(), 'focus-cell-header').events.on_hover(false, h.cx);
@@ -402,6 +403,7 @@ test('active panel changes title opacity without changing footer background', ()
   h.state.focused = { terminal: 't2' };
   assert.equal(h.view.render().styles.bg, '#202020');
   assert.equal(byId(h.view.render(), 'focus-cell-title').styles.opacity, 0.55);
+  assert.equal(byId(h.view.render(), 'focus-cell-title').styles.bg, '#80808026');
   h.state.theme.background = '#ffffff';
   assert.equal(h.view.render().styles.bg, '#ffffff');
 });
