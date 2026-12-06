@@ -68,7 +68,7 @@ export function createLayout(columns = 2, rows = 2, selections = []) {
   const layout = {
     id: ROOT, type: 'column', title: 'Focus view', resizable: false,
     children: [
-      { id: 'fv-toolbar', type: 'block', size: { px: 44 }, content: { mod: MOD, props: { role: 'toolbar' } } },
+      { id: 'fv-toolbar', type: 'block', size: { px: 4 }, content: { mod: MOD, props: { role: 'toolbar' } } },
       boardGrid(columns, rows, entries),
     ],
   };

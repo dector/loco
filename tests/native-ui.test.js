@@ -62,13 +62,36 @@ function harness(role, tree = model.createLayout(), overrides = {}) {
   const cx = { spawn: callback => state.tasks.push(callback), focus_handle: () => ({}), notify() {}, stop_propagation() {}, timer: { after: (_ms, callback) => state.deferred.push(callback), every: (_ms, callback) => state.timers.push(callback) } };
   view.init(state.props, cx);
   const click = id => {
-    const node = byId(view.render(), id);
+    const node = byId(state.props.role === 'toolbar' ? view.renderToolbarPanel() : view.render(), id);
     assert.ok(node, `Expected native control ${id}`);
     assert.equal(typeof node.events.on_click, 'function', `Expected enabled control ${id}`);
     node.events.on_click({}, cx);
   };
   return { state, view, cx, input, click };
 }
+
+test('top-edge reveal overlays the board without resizing it and slides away on exit', () => {
+  const h = harness('toolbar');
+  const before = JSON.stringify(h.state.tree);
+  assert.equal(byId(h.view.render(), 'focus-grid'), null);
+  const move = byId(h.view.render(), 'focus-toolbar').events.on_mouse_move;
+  move({ bounds: { x: 0, y: 30, width: 1200, height: 4 } });
+  move({ bounds: { x: 0, y: 30, width: 1200, height: 4 } });
+  assert.equal(h.state.overlays.length, 1);
+  assert.deepEqual(h.state.overlays[0], { mod: 'focus-view', props: { role: 'toolbar-panel' },
+    kind: 'window', frame: 'none', at: { x: 0, y: 30 }, width: 1200, height: 44 });
+  assert.equal(JSON.stringify(h.state.tree), before);
+  assert.equal(h.state.calls.some(call => call.command === 'layout.resize'), false);
+  const panel = harness('toolbar-panel');
+  assert.ok(byId(panel.view.render(), 'focus-grid'));
+  panel.state.deferred.shift()();
+  assert.equal(panel.view.toolbarVisible, true);
+  byId(panel.view.render(), 'focus-toolbar-overlay').events.on_hover(false, panel.cx);
+  assert.equal(panel.view.toolbarVisible, false);
+  assert.equal(panel.state.closed.length, 0, 'keep overlay mounted during slide-out');
+  panel.state.deferred.shift()();
+  assert.deepEqual(panel.state.closed, ['dialog']);
+});
 
 test('native theme colors stay live, including light themes and accent contrast', () => {
   const h = harness('empty', undefined, { theme: {
@@ -388,7 +411,8 @@ test('focus restoration ignores deleted or unavailable terminals and runs only i
   ]) {
     const h = harness('toolbar', tree, { shared: new Map([['layout', current], ['focus-view.active-terminal', saved]]), terminals });
     h.state.deferred.shift()();
-    assert.equal(h.state.calls.length, 0);
+    assert.deepEqual(h.state.calls, current === 'focus-view'
+      ? [{ command: 'layout.resize', args: { id: 'fv-toolbar', px: 4 } }] : []);
   }
 });
 test('entry point does not switch layouts during native checks', () => {

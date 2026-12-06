@@ -29,8 +29,12 @@ export default class FocusView extends View {
     if (this.options().role === "toolbar" && !checking()) {
       // Wait until the layout and its terminal views have been mounted. Do not
       // let the host's default first-pane focus overwrite our saved panel.
+      setShared("focus-view.toolbar-open", false);
       this.restorePending = true;
-      cx.timer.after(0, () => this.restoreFocus());
+      cx.timer.after(0, () => {
+        if (shared("layout") === MOD) run("layout.resize", { id: "fv-toolbar", px: 4 });
+        this.restoreFocus();
+      });
       cx.spawn(async () => {
         for (;;) {
           const command = await nextCommand();
@@ -39,6 +43,9 @@ export default class FocusView extends View {
           else if (command.startsWith("go:")) this.navigate(command.slice(3));
         }
       });
+    }
+    if (this.options().role === "toolbar-panel" && !checking()) {
+      cx.timer.after(0, () => { this.toolbarVisible = true; cx.notify(); });
     }
     if (this.options().role === "rename") {
       const cell = findCell(this.current(), this.options().cell);
@@ -161,14 +168,39 @@ export default class FocusView extends View {
       run("layout.set", { layout: next });
     });
   }
+  revealToolbar(event) {
+    if (checking() || shared("layout") !== MOD || shared("focus-view.toolbar-open") || !event.bounds) return;
+    const { x, y, width } = event.bounds;
+    setShared("focus-view.toolbar-open", true);
+    openOverlay({ mod: MOD, props: { role: "toolbar-panel" }, kind: "window", frame: "none",
+      at: { x, y }, width, height: 44 });
+  }
+  hideToolbar(cx) {
+    if (this.toolbarClosing) return;
+    this.toolbarClosing = true;
+    this.toolbarVisible = false;
+    cx.notify();
+    cx.timer.after(180, () => {
+      this.close();
+      setShared("focus-view.toolbar-open", false);
+    });
+  }
   renderToolbar() {
     this.syncFocusBorder();
     this.saveFocus();
     this.remember(focused()?.terminal);
+    return div().id("focus-toolbar").size_full().bg(this.colors().chrome)
+      .on_mouse_move(event => this.revealToolbar(event));
+  }
+  renderToolbarPanel() {
     const t = this.colors();
     let count = 0;
     try { count = cells(this.current()).length; } catch {}
-    return v_flex().size_full().min_w(0).bg(t.chrome).px(12).justify_center()
+    return div().id("focus-toolbar-overlay").relative().size_full().overflow_hidden()
+      .on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+      .on_hover((hovered, cx) => { if (!hovered) this.hideToolbar(cx); })
+      .child(v_flex().id("focus-toolbar-slide").absolute().left(0).top(this.toolbarVisible ? 0 : -44)
+        .transition("top", 160).w_full().h(44).min_w(0).bg(t.chrome).px(12).justify_center()
       .child(h_flex().items_center().gap(10).min_w(0)
         .child(div().font_semibold().text_size(14).child("Focus View"))
         .child(div().text_size(11).text_color(t.dim).child(`${count} / ${MAX_CELLS} cells`))
@@ -176,7 +208,7 @@ export default class FocusView extends View {
         .child(this.button("focus-grid", "Grid", () => openOverlay({ mod: MOD, props: { role: "grid" }, width: 530, height: 370 })))
         .child(this.button("focus-add-cell", "+ Cell", (_event, cx) => this.change(addCell, cx), count < MAX_CELLS))
         .child(this.button("focus-leave", "Leave focus", () => this.leave())))
-      .when(Boolean(this.error), node => node.child(this.errorLine()));
+      .when(Boolean(this.error), node => node.child(this.errorLine())));
   }
   renderCell() {
     const t = this.colors(); const p = this.options();
@@ -362,6 +394,7 @@ export default class FocusView extends View {
   render() {
     switch (this.options().role) {
       case "toolbar": return this.renderToolbar();
+      case "toolbar-panel": return this.renderToolbarPanel();
       case "cell": return this.renderCell();
       case "empty": return this.renderEmpty();
       case "picker": return this.renderPicker();

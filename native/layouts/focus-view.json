@@ -8,7 +8,7 @@
       "id": "fv-toolbar",
       "type": "block",
       "size": {
-        "px": 44
+        "px": 4
       },
       "content": {
         "mod": "focus-view",

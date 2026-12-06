@@ -80,6 +80,7 @@ Native `pane.go:*` actions, including `herdr-app do pane.go ...` CLI calls, stil
 - **↔ / ↕**: split side by side / top and bottom; subdivisions can themselves split.
 - **…**: explicit split actions, clear the terminal while keeping its cell, or remove the cell and collapse its parent subdivision.
 - Drag native dividers to resize containers and subdivisions. Herdr saves their sizes.
+- The top navigation panel stays hidden until you move the cursor to the board’s top edge (a 4px reveal strip). It slides down over the board without moving or resizing terminals, stays open while hovered, and slides back up when the cursor leaves. Keyboard shortcuts work while it is hidden.
 - **Grid**: choose 1–4 columns and 1–4 rows. Existing assignments are kept in reading order. Smaller grids that would lose assignments are rejected. Grid replacement deliberately resets custom subdivisions and divider sizes.
 - **+ Cell**: add a blank cell without rebuilding the other cells. Up to 16 cells.
 - **Leave focus**: return to the previous layout, or `main` if unavailable. Your selected terminal panel is remembered and refocused the next time you enter (if it is still assigned and live).
