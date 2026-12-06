@@ -877,13 +877,17 @@ export default class FocusView extends View {
     }
   }
   renderCloseTab() {
+    const back = cx => {
+      this.closeTabCell = null;
+      this.setActionMenu("tabs", cx);
+    };
     const confirm = cx => {
       if (this.confirmYes) this.closePanelTab(this.closeTabCell, cx);
-      else this.close();
+      else back(cx);
     };
     return this.dialog("Close this tab?", "Remove the current Focus View tab. The source terminal keeps running.")
       .on_key_down((event, cx) => {
-        if (event.key === "escape") this.close();
+        if (event.key === "escape") back(cx);
         else if (event.key === "enter") confirm(cx);
         else if (["left", "right", "tab", "h", "l"].includes(event.key)) {
           this.confirmYes = !this.confirmYes; cx.notify();
@@ -894,7 +898,7 @@ export default class FocusView extends View {
         .child(this.button("focus-close-tab-yes", "Yes", (_event, cx) => {
           this.confirmYes = true; confirm(cx);
         }, true, this.confirmYes))
-        .child(this.button("focus-close-tab-no", "No", () => this.close(), true, !this.confirmYes)))
+        .child(this.button("focus-close-tab-no", "No", (_event, cx) => back(cx), true, !this.confirmYes)))
       .child(this.errorLine());
   }
   renderActions() {

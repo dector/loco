@@ -1381,6 +1381,15 @@ test('Tabs Close confirms with Yes by default; Escape cancels', () => {
     assert.ok(byId(h.view.render(), 'focus-close-tab-yes'));
     h.view.render().events.on_key_down({ key: accept ? 'enter' : 'escape' }, h.cx);
     assert.deepEqual(model.panelTabs(model.cells(h.state.tree)[0]), accept ? [select(1)] : [select(1), select(2)]);
-    assert.deepEqual(h.state.closed, ['dialog']);
+    assert.deepEqual(h.state.closed, accept ? ['dialog'] : []);
+    if (!accept) {
+      assert.equal(h.view.closeTabCell, null);
+      assert.equal(h.view.actionMenu, 'tabs');
+      h.view.render().events.on_key_down({ key: 'escape' }, h.cx);
+      assert.equal(h.view.actionMenu, null);
+      assert.deepEqual(h.state.closed, []);
+      h.view.render().events.on_key_down({ key: 'escape' }, h.cx);
+      assert.deepEqual(h.state.closed, ['dialog']);
+    }
   }
 });
