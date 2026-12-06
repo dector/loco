@@ -182,7 +182,6 @@ export default class FocusView extends View {
     let cell; let count = 0;
     try { const tree = this.current(); cell = findCell(tree, p.cell); count = cells(tree).length; } catch {}
     const selected = cell ? selection(cell) : p.selection;
-    const active = Boolean(selected && focused()?.terminal === selected.terminal);
     const live = selected && terminals().some(terminal => terminal.address === selected.terminal && terminal.state === "live");
     const sourcePane = selected && panes().find(pane => pane.terminal === selected.terminal);
     const tabId = sourcePane?.tab ?? selected?.tabId;
@@ -190,14 +189,20 @@ export default class FocusView extends View {
     const sourceTab = sourceSpace?.tabs.find(tab => tab.id === tabId);
     const header = cell?.children.find(child => child.content?.props?.role === "cell");
     const title = header?.content.props.name || (selected ? `${sourceSpace?.name ?? selected.spaceName} / ${sourceTab?.name ?? selected.tabName} · ${selected.terminal}${live ? "" : " · unavailable"}` : "Empty cell");
-    return v_flex().id("focus-cell-header").size_full().min_w(0).bg(t.chrome).px(6).justify_center()
-      .border_t_2().border_color(active ? t.accent : t.border)
+    // A small accent blend keeps hover colorful without a bright highlight.
+    const rgb = color => /^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(color ?? "")
+      ? [1, 3, 5].map(at => parseInt(color.slice(at, at + 2), 16)) : null;
+    const base = rgb(t.chrome); const accent = rgb(t.accent);
+    const hover = base && accent ? `#${base.map((value, i) => Math.round(value * 0.92 + accent[i] * 0.08).toString(16).padStart(2, "0")).join("")}` : t.hover;
+    const background = this.headerHovered ? hover : t.chrome;
+    // Native text has no letter-spacing API; an em space adds ~100% tracking.
+    const spacedTitle = Array.from(title).join("\u2003");
+    return v_flex().id("focus-cell-header").size_full().min_w(0).bg(background).px(6).justify_center()
       .on_hover((hovered, cx) => { this.headerHovered = hovered; cx.notify(); })
       .on_mouse_down("left", () => { if (selected) run("pane.focus", { terminal: selected.terminal }); })
       .child(h_flex().relative().items_center().justify_center().min_w(0).w_full().h_full()
-        .when(active, node => node.child(div().absolute().left(0).id("focus-cell-active").text_size(10).text_color(t.accent).child("●")))
-        .child(div().id("focus-cell-title").flex_1().min_w(0).px(14).truncate().text_center().font_bold().text_size(11).text_color(selected ? t.foreground : t.dim).child(title))
-        .when(Boolean(this.headerHovered), node => node.child(h_flex().id("focus-cell-controls").absolute().right(0).items_center().gap(4).bg(t.chrome)
+        .child(div().id("focus-cell-title").flex_1().min_w(0).px(6).truncate().text_center().font_bold().text_size(9).text_color(selected ? t.foreground : t.dim).child(spacedTitle))
+        .when(Boolean(this.headerHovered), node => node.child(h_flex().id("focus-cell-controls").absolute().right(0).items_center().gap(4).bg(background)
           .child(this.button("focus-replace", selected ? "Replace" : "+ Add", () => this.picker(p.cell)))
           .child(this.button("focus-split-x", "↔", (_event, cx) => this.change(tree => splitCell(tree, p.cell, "right"), cx), count < MAX_CELLS))
           .child(this.button("focus-split-y", "↕", (_event, cx) => this.change(tree => splitCell(tree, p.cell, "down"), cx), count < MAX_CELLS))

@@ -134,10 +134,10 @@ test('picker previews recent output and hovering changes selection without assig
   assert.doesNotThrow(() => h.view.render());
 });
 
-test('cell header follows actual terminal focus and clicking its title focuses that terminal', () => {
+test('cell footer has no focus dot and clicking its title focuses that terminal', () => {
   const h = harness('cell', model.createLayout(2, 1, [select(1), select(2)]));
   h.state.focused = { terminal: 't1' };
-  assert.ok(byId(h.view.render(), 'focus-cell-active'));
+  assert.equal(byId(h.view.render(), 'focus-cell-active'), null);
   h.state.focused = { terminal: 't2' };
   assert.equal(byId(h.view.render(), 'focus-cell-active'), null);
   byId(h.view.render(), 'focus-cell-header').events.on_mouse_down({}, h.cx);
@@ -145,11 +145,13 @@ test('cell header follows actual terminal focus and clicking its title focuses t
 });
 
 test('panel footer hides controls until hovered and keeps the title visible', () => {
-  const h = harness('cell', model.createLayout(1, 1, [select(1)]));
+  const h = harness('cell', model.createLayout(1, 1, [select(1)]), { theme: { chrome: '#202020', accent: '#8040c0' } });
+  assert.equal(h.view.render().styles.bg, '#202020');
   assert.ok(byId(h.view.render(), 'focus-cell-title'));
   assert.equal(byId(h.view.render(), 'focus-cell-controls'), null);
   byId(h.view.render(), 'focus-cell-header').events.on_hover(true, h.cx);
   assert.ok(byId(h.view.render(), 'focus-cell-controls'));
+  assert.equal(h.view.render().styles.bg, '#28232d');
   assert.ok(byId(h.view.render(), 'focus-cell-title'));
   byId(h.view.render(), 'focus-cell-header').events.on_hover(false, h.cx);
   assert.equal(byId(h.view.render(), 'focus-cell-controls'), null);
@@ -166,13 +168,13 @@ test('Rename opens a panel-only dialog and save/Enter update its displayed name'
   assert.deepEqual(h.state.calls.map(call => call.command), ['layout.set']);
   assert.equal(model.selection(model.cells(h.state.tree)[0]).terminal, 't1');
   h.state.props.role = 'cell';
-  assert.deepEqual(byId(h.view.render(), 'focus-cell-title')._node.children, ['Build agent']);
+  assert.deepEqual(byId(h.view.render(), 'focus-cell-title')._node.children, [Array.from('Build agent').join('\u2003')]);
   const reopened = harness('rename', h.state.tree);
   assert.equal(reopened.input.text, 'Build agent');
   reopened.input.text = '';
   reopened.input.handlers.submit({}, reopened.cx);
   reopened.state.props.role = 'cell';
-  assert.match(byId(reopened.view.render(), 'focus-cell-title')._node.children[0], /Project \/ Tab 1/);
+  assert.match(byId(reopened.view.render(), 'focus-cell-title')._node.children[0].replaceAll('\u2003', ''), /Project \/ Tab 1/);
   const canceled = harness('rename', h.state.tree);
   canceled.input.text = 'discard';
   canceled.click('focus-rename-cancel');
