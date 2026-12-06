@@ -215,6 +215,68 @@ test('menu indicators distinguish submenus from terminal actions', () => {
   assert.equal(label(0), 'New Tab ...');
 });
 
+test('tab map appears only under Tabs and follows the active tab through moves', () => {
+  let tree = model.createLayout(1, 1, [select(1)]);
+  const id = model.cells(tree)[0].id;
+  tree = model.addTab(tree, id, null);
+  tree = model.addTab(tree, id, select(2));
+  const h = harness('actions', tree, { theme: { accent: '#aabbcc', muted: '#888888', popover: '#111111' } });
+  assert.equal(byId(h.view.renderActions(), 'focus-tab-map'), null);
+  h.view.setActionMenu('tabs', h.cx);
+  const check = active => {
+    const rendered = h.view.renderActions();
+    const map = byId(rendered, 'focus-tab-map');
+    assert.ok(map);
+    assert.equal(rendered._node.children.at(-1), map);
+    assert.equal(byId(rendered, 'focus-tab-map-squares')._node.children.length, 3);
+    for (let index = 0; index < 3; index++) {
+      const square = byId(rendered, `focus-tab-map-${index}`);
+      assert.equal(square.styles.bg, index === active ? '#aabbcc' : '#111111');
+      assert.equal(square.styles.tooltip, `Tab ${index + 1}${index === active ? ' (current)' : ''}`);
+    }
+  };
+  check(2);
+  h.view.chooseAction('Move right', h.cx);
+  check(0);
+  h.view.chooseAction('Move left', h.cx);
+  check(2);
+  h.view.setActionMenu('cell', h.cx);
+  assert.equal(byId(h.view.renderActions(), 'focus-tab-map'), null);
+  const single = harness('actions');
+  single.view.setActionMenu('tabs', single.cx);
+  assert.equal(byId(single.view.renderActions(), 'focus-tab-map-squares')._node.children.length, 1);
+});
+
+test('Tabs move actions reorder the active tab, wrap, and retain dialog focus', () => {
+  for (const method of ['click', 'key']) {
+    let tree = model.createLayout(2, 1, [select(1), select(4)]);
+    const id = model.cells(tree)[0].id;
+    tree = model.addTab(tree, id, select(2));
+    tree = model.addTab(tree, id, select(3));
+    const h = harness('actions', tree);
+    h.view.setActionMenu('tabs', h.cx);
+    const move = right => {
+      if (method === 'click') h.click(`focus-action-${right ? 2 : 1}`);
+      else h.view.renderActions().events.on_key_down({ key: right ? '>' : '<', modifiers: { shift: true } }, h.cx);
+    };
+    move(true);
+    assert.deepEqual(model.panelTabs(model.findCell(h.state.tree, id)), [select(3), select(1), select(2)]);
+    move(true);
+    assert.deepEqual(model.panelTabs(model.findCell(h.state.tree, id)), [select(1), select(3), select(2)]);
+    move(false);
+    move(false);
+    const cell = model.findCell(h.state.tree, id);
+    assert.deepEqual(model.panelTabs(cell), [select(1), select(2), select(3)]);
+    assert.equal(model.activeTab(cell), 2);
+    assert.deepEqual(model.selection(cell), select(3));
+    assert.deepEqual(model.panelTabs(model.cells(h.state.tree)[1]), [select(4)]);
+    assert.equal(h.view.actionMenu, 'tabs');
+    assert.equal(h.state.handleFocused, true);
+    assert.deepEqual(h.state.closed, []);
+    assert.deepEqual(h.state.overlays, []);
+  }
+});
+
 test('Tabs submenu opens with T or click; New Tab uses N or click', () => {
   for (const method of ['click', 'key']) {
     const tree = model.createLayout(2, 1, [select(1), select(2)]);
@@ -222,7 +284,7 @@ test('Tabs submenu opens with T or click; New Tab uses N or click', () => {
     const id = h.state.props.cell;
     if (method === 'click') h.click('focus-action-1');
     else h.view.renderActions().events.on_key_down({ key: 't' }, h.cx);
-    assert.deepEqual(h.view.actionEntries(), ['New Tab', 'Close']);
+    assert.deepEqual(h.view.actionEntries(), ['New Tab', 'Move left', 'Move right', 'Close']);
     assert.deepEqual(h.state.closed, []);
     if (method === 'click') h.click('focus-action-0');
     else h.view.renderActions().events.on_key_down({ key: 'n' }, h.cx);

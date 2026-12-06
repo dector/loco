@@ -1,9 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { MOD, ROOT, MAX_CELLS, newCell, createLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, assertFocus, normalizeLayout, catalog, panelTabs, activeTab, addTab, switchTab, removeTab, usedTerminals } from '../native/mods/focus-view/model.js';
+import { MOD, ROOT, MAX_CELLS, newCell, createLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, assertFocus, normalizeLayout, catalog, panelTabs, activeTab, addTab, switchTab, moveTab, removeTab, usedTerminals } from '../native/mods/focus-view/model.js';
 
 const chosen = n => ({ terminal: `machine/t${n}`, tabId: `tab${n}`, tabName: `Work ${n}`, spaceName: 'Project', machine: 'machine' });
+test('moving tabs preserves legacy singles, empty slots, and immutable input', () => {
+  const legacy = createLayout(1, 1, [chosen(1)]);
+  const id = cells(legacy)[0].id;
+  assert.deepEqual(moveTab(freeze(legacy), id, -1), legacy);
+  let tree = addTab(legacy, id, null);
+  tree = addTab(tree, id, chosen(2));
+  const moved = moveTab(freeze(tree), id, 1);
+  assert.deepEqual(panelTabs(cells(moved)[0]), [chosen(2), chosen(1), null]);
+  assert.deepEqual(selection(cells(moved)[0]), chosen(2));
+  assert.equal(activeTab(cells(moved)[0]), 0);
+  assert.deepEqual(panelTabs(cells(tree)[0]), [chosen(1), null, chosen(2)]);
+  const blank = switchTab(tree, id, -1);
+  const blankMoved = moveTab(blank, id, -1);
+  assert.deepEqual(panelTabs(cells(blankMoved)[0]), [null, chosen(1), chosen(2)]);
+  assert.equal(selection(cells(blankMoved)[0]), null);
+  for (const delta of [NaN, Infinity, 0.1, '1']) assert.throws(() => moveTab(tree, id, delta), /integer/);
+  assert.throws(() => moveTab(tree, 'missing', 1), /not found/);
+});
+
 const addresses = layout => cells(layout).map(selection).filter(Boolean).map(s => s.terminal);
 function freeze(value) {
   if (value && typeof value === 'object') { Object.freeze(value); Object.values(value).forEach(freeze); }

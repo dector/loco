@@ -331,6 +331,22 @@ export function switchTab(layout, id, delta) {
   setActiveSelection(cell, tabs[activeTab(cell)]);
   return finish(result);
 }
+export function moveTab(layout, id, delta) {
+  if (!Number.isSafeInteger(delta)) throw new Error('Tab delta must be an integer');
+  const result = editable(layout, id);
+  const cell = findCell(result, id);
+  const props = cellHeader(cell).content.props;
+  const tabs = panelTabs(cell);
+  if (tabs.length > 1) {
+    const from = activeTab(cell);
+    const to = ((from + delta % tabs.length) % tabs.length + tabs.length) % tabs.length;
+    const [tab] = props.tabs.splice(from, 1);
+    props.tabs.splice(to, 0, tab);
+    props.activeTab = to;
+    setActiveSelection(cell, tab);
+  }
+  return finish(result);
+}
 export function removeTab(layout, id) {
   const result = editable(layout, id);
   const cell = findCell(result, id);

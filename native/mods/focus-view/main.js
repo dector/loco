@@ -1,7 +1,7 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { theme, settings, props, layout, layouts, spaces, panes, terminals, agents, run, shared, setShared, openOverlay, closeOverlay, checking, focused, terminalRows, nextCommand, window as appWindow } from "herdr";
-import { MOD, ROOT, MAX_CELLS, PANEL_RADIUS, ACTIVE_BORDER, normalizeLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, catalog, directionalCell, restorePanelVisibility, panelTabs, activeTab, addTab, switchTab, removeTab, attentionQueue, titleSide, moveCell } from "./model.js";
+import { MOD, ROOT, MAX_CELLS, PANEL_RADIUS, ACTIVE_BORDER, normalizeLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, catalog, directionalCell, restorePanelVisibility, panelTabs, activeTab, addTab, switchTab, removeTab, attentionQueue, titleSide, moveCell, moveTab } from "./model.js";
 
 // Native GPUI only. Existing sessions are never moved, killed, or relabelled.
 // New Terminal explicitly creates a source tab in the cell's project.
@@ -17,6 +17,8 @@ const ACTIONS = {
   Tabs: { key: "t", icon: "chevron-right", menu: "tabs" },
   Cell: { key: "c", icon: "chevron-right", menu: "cell" },
   "New Tab": { key: "n", icon: "plus" },
+  "Move left": { key: "<", icon: "crosshair" },
+  "Move right": { key: ">", icon: "crosshair" },
   Close: { key: "x", icon: "x" },
   Replace: { key: "r", icon: "crosshair" },
   Move: { key: "m", icon: "crosshair" },
@@ -833,7 +835,7 @@ export default class FocusView extends View {
   }
   actionEntries() {
     // Attention always leads; Exit always ends the root list.
-    return (this.actionMenu === "tabs" ? ["New Tab", "Close"] : this.actionMenu === "cell" ? ["Replace", "Move"] : [`Focus on next (${this.pendingAttention().length})`, "Tabs", "Cell", "Exit"])
+    return (this.actionMenu === "tabs" ? ["New Tab", "Move left", "Move right", "Close"] : this.actionMenu === "cell" ? ["Replace", "Move"] : [`Focus on next (${this.pendingAttention().length})`, "Tabs", "Cell", "Exit"])
       .filter(label => label.toLowerCase().includes(this.filter.toLowerCase()));
   }
   chooseAction(label, cx) {
@@ -856,6 +858,12 @@ export default class FocusView extends View {
         this.handle.focus();
         cx?.notify();
       }
+    }
+    else if (label === "Move left" || label === "Move right") {
+      const cell = findCell(this.current(), this.options().cell) ?? this.activeCell() ?? findCell(this.current(), shared(CELL_KEY));
+      if (!cell) return;
+      this.change(tree => moveTab(tree, cell.id, label === "Move left" ? -1 : 1), cx);
+      this.handle.focus();
     }
     else if (label === "Close") {
       const cell = findCell(this.current(), this.options().cell) ?? this.activeCell() ?? findCell(this.current(), shared(CELL_KEY));
@@ -903,6 +911,21 @@ export default class FocusView extends View {
         .child(this.button("focus-close-tab-no", "No", (_event, cx) => back(cx), true, !this.confirmYes)))
       .child(this.errorLine());
   }
+  renderTabMap() {
+    const t = this.colors();
+    const cell = findCell(this.current(), this.options().cell) ?? this.activeCell() ?? findCell(this.current(), shared(CELL_KEY));
+    if (!cell) return null;
+    const tabs = panelTabs(cell);
+    const active = activeTab(cell);
+    return v_flex().id("focus-tab-map").flex_none().p(12).gap(8).rounded(6).bg(t.popover)
+      .child(div().text_size(10).text_color(t.muted).child(`Tabs · ${active + 1} of ${tabs.length}`))
+      .child(h_flex().id("focus-tab-map-squares").items_center().gap(6)
+        .children(tabs.map((_tab, index) => div().id(`focus-tab-map-${index}`).flex_none()
+          .size(Math.max(2, Math.min(24, Math.floor(372 / tabs.length) - 6))).rounded(2)
+          .border_1().border_color(index === active ? t.accent : t.muted)
+          .bg(index === active ? t.accent : t.popover)
+          .tooltip(`Tab ${index + 1}${index === active ? " (current)" : ""}`))));
+  }
   renderActions() {
     if (this.closeTabCell) return this.renderCloseTab();
     const t = this.colors();
@@ -912,8 +935,8 @@ export default class FocusView extends View {
       const enabled = entries.findIndex(label => this.actionEnabled(label));
       if (enabled >= 0) this.at = enabled;
     }
-    return v_flex().id("focus-actions").track_focus(this.handle).size_full().p(12).gap(4)
-      .bg(t.popover).text_color(t.foreground).text_size(12)
+    return v_flex().id("focus-actions").track_focus(this.handle).size_full().gap(8)
+      .text_color(t.foreground).text_size(12)
       .on_key_down((event, cx) => {
         const key = event.key;
         if (key === "q" && event.modifiers?.control) {
@@ -950,6 +973,7 @@ export default class FocusView extends View {
         } else return;
         cx.stop_propagation();
       })
+      .child(v_flex().id("focus-actions-card").flex_1().min_h(0).p(12).gap(4).rounded(6).bg(t.popover)
       .when(!!this.actionMenu, node => node.child(div().px(8).py(6).font_semibold().child(this.actionMenu === "tabs" ? "Tabs" : "Cell")))
       .when(!!this.movingCell, node => node.child(div().px(8).py(6).child("Move cell · Shift+h/j/k/l · Enter/Esc back")))
       .when(this.searching, node => node.child(div().h(30).px(8).bg(t.input)
@@ -968,7 +992,8 @@ export default class FocusView extends View {
       .when(!entries.length, node => node.child(div().px(8).py(6).text_color(t.muted).child("No matching actions")))
       .child(this.errorLine())
       .child(div().px(8).py(6).text_size(10).text_color(t.dim)
-        .child(this.movingCell ? "Shift+h/j/k/l move · Enter/Esc back to Cell" : this.searching ? "Type to filter · Esc navigation" : `j/k navigate · / search · Enter select · Esc ${this.actionMenu ? "back" : "close"}`));
+        .child(this.movingCell ? "Shift+h/j/k/l move · Enter/Esc back to Cell" : this.searching ? "Type to filter · Esc navigation" : `j/k navigate · / search · Enter select · Esc ${this.actionMenu ? "back" : "close"}`)))
+      .when(this.actionMenu === "tabs", node => node.child(this.renderTabMap()));
   }
   renderGrid() {
     const t = this.colors();
