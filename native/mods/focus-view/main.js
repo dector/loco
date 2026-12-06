@@ -72,7 +72,9 @@ export default class FocusView extends View {
           else if (command === "toggle-overview") this.toggleOverview();
           else if (command === "actions") {
             const cell = this.activeCell() ?? findCell(this.current(), shared(CELL_KEY));
-            openOverlay({ mod: MOD, props: { role: "actions", cell: cell?.id }, width: 420, height: 360 });
+            // Dialog overlays are dismissed by the host on Escape before the
+            // menu can navigate back. Windows leave Escape to the focused mod.
+            openOverlay({ mod: MOD, kind: "window", props: { role: "actions", cell: cell?.id }, width: 420, height: 360 });
           }
           else if (command === "tab-next" || command === "tab-prev") this.cycleTab(command === "tab-next" ? 1 : -1);
           else if (command === "focus-assignment") this.finishAssignmentFocus();

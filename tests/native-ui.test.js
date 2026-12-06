@@ -138,6 +138,29 @@ test('fullscreen footer shows terminal status but overview has no misleading sin
   assert.equal(byId(h.view.renderZoomFooter(), 'focus-panel-status'), null);
 });
 
+test('action overlay lets the mod handle Escape instead of host dismissal', async () => {
+  const h = harness('toolbar');
+  h.state.tasks[0]();
+  h.state.commandWaiters.shift()('actions');
+  await Promise.resolve();
+  assert.equal(h.state.overlays.at(-1).props.role, 'actions');
+  assert.equal(h.state.overlays.at(-1).kind, 'window');
+});
+
+test('Escape from Tabs and Cell returns to root without closing', () => {
+  for (const shortcut of ['t', 'c']) {
+    const h = harness('actions');
+    const key = key => h.view.render().events.on_key_down({ key }, h.cx);
+    key(shortcut);
+    assert.ok(h.view.actionMenu);
+    key('escape');
+    assert.equal(h.view.actionMenu, null);
+    assert.deepEqual(h.state.closed, []);
+    key('escape');
+    assert.deepEqual(h.state.closed, ['dialog']);
+  }
+});
+
 test('action dialog uses jk navigation and slash-activated search', () => {
   const h = harness('actions');
   const key = value => h.view.renderActions().events.on_key_down({ key: value }, h.cx);
