@@ -387,23 +387,24 @@ test('hover replaces custom title with live Herdr source path and restores it on
   assert.equal(title(), Array.from('My agent').join('\u2002'));
 });
 
-test('active panel changes title opacity without changing footer background', () => {
+test('active panel uses opaque focus-colored text without changing footer background', () => {
   const h = harness('cell', model.createLayout(1, 1, [select(1)]), {
     theme: { background: '#202020', chrome: '#303030', foreground: '#eeeeee' }, focused: { terminal: 't1' },
   });
   assert.equal(h.view.render().styles.bg, '#202020');
-  assert.equal(byId(h.view.render(), 'focus-cell-title').styles.opacity, 0.8);
-  assert.equal(byId(h.view.render(), 'focus-cell-title').styles.text_color, '#eeeeee');
-  assert.equal(byId(h.view.render(), 'focus-cell-title').styles.bg, `${model.ACTIVE_BORDER.color}26`);
+  assert.equal(byId(h.view.render(), 'focus-cell-title').styles.opacity, 1);
+  assert.equal(byId(h.view.render(), 'focus-cell-title').styles.text_color, model.ACTIVE_BORDER.color);
+  assert.equal(byId(h.view.render(), 'focus-cell-title').styles.bg, '#80808026');
   assert.equal(byId(h.view.render(), 'focus-cell-controls'), null);
   byId(h.view.render(), 'focus-cell-header').events.on_hover(true, h.cx);
   byId(h.view.render(), 'focus-cell-header').events.on_hover(false, h.cx);
   assert.equal(h.view.render().styles.bg, '#202020');
-  assert.equal(byId(h.view.render(), 'focus-cell-title').styles.opacity, 0.8);
+  assert.equal(byId(h.view.render(), 'focus-cell-title').styles.opacity, 1);
   h.state.focused = { terminal: 't2' };
   assert.equal(h.view.render().styles.bg, '#202020');
   assert.equal(byId(h.view.render(), 'focus-cell-title').styles.opacity, 0.55);
   assert.equal(byId(h.view.render(), 'focus-cell-title').styles.bg, '#80808026');
+  assert.equal(byId(h.view.render(), 'focus-cell-title').styles.text_color, '#eeeeee');
   h.state.theme.background = '#ffffff';
   assert.equal(h.view.render().styles.bg, '#ffffff');
 });
