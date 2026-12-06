@@ -51,7 +51,10 @@ export default class FocusView extends View {
           if (command === "leave") this.leave();
           else if (command === "toggle-zoom") this.toggleZoom();
           else if (command === "toggle-overview") this.toggleOverview();
-          else if (command === "actions") openOverlay({ mod: MOD, props: { role: "actions" }, width: 420, height: 360 });
+          else if (command === "actions") {
+            const cell = this.activeCell() ?? findCell(this.current(), shared(CELL_KEY));
+            openOverlay({ mod: MOD, props: { role: "actions", cell: cell?.id }, width: 420, height: 360 });
+          }
           else if (command === "tab-next" || command === "tab-prev") this.cycleTab(command === "tab-next" ? 1 : -1);
           else if (command.startsWith("go:")) this.navigate(command.slice(3));
         }
@@ -600,10 +603,19 @@ export default class FocusView extends View {
   }
   actionEntries() {
     // Keep Exit last as more actions are added.
-    return ["Exit"].filter(label => label.toLowerCase().includes(this.filter.toLowerCase()));
+    return ["New Tab", "Exit"].filter(label => label.toLowerCase().includes(this.filter.toLowerCase()));
   }
   chooseAction(label) {
     if (label === "Exit") this.leave();
+    else if (label === "New Tab") {
+      const cell = findCell(this.current(), this.options().cell) ?? this.activeCell() ?? findCell(this.current(), shared(CELL_KEY));
+      if (!cell) return;
+      this.change(tree => addTab(tree, cell.id), null, true);
+      if (!this.error) {
+        setShared(CELL_KEY, cell.id);
+        this.picker(cell.id);
+      }
+    }
   }
   renderActions() {
     const t = this.colors();
@@ -618,6 +630,8 @@ export default class FocusView extends View {
         } else if (key === "escape") {
           if (this.searching) { this.searching = false; this.handle.focus(); cx.notify(); }
           else this.close();
+        } else if (!this.searching && key === "t") {
+          this.chooseAction("New Tab");
         } else if (!this.searching && key === "/") {
           this.searching = true; this.input.focus(); cx.notify();
         } else if (key === "down" || key === "up" || (!this.searching && (key === "j" || key === "k"))) {
@@ -635,7 +649,7 @@ export default class FocusView extends View {
         .on_click(() => this.chooseAction(label))
         .child(h_flex().items_center()
           .child(div().flex_1().child(label))
-          .child(div().text_color(t.muted).child(label === "Exit" ? "Ctrl+Q" : "")))))
+          .child(div().text_color(t.muted).child(label === "Exit" ? "Ctrl+Q" : "T")))))
       .when(!entries.length, node => node.child(div().px(8).py(6).text_color(t.muted).child("No matching actions")))
       .child(div().px(8).py(6).text_size(10).text_color(t.dim)
         .child(this.searching ? "Type to filter · Esc navigation" : "j/k navigate · / search · Enter select · Esc close"));

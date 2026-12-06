@@ -95,13 +95,34 @@ test('Exit is last and leaves Focus View via click or search submit', () => {
   for (const method of ['click', 'submit']) {
     const h = harness('actions');
     h.state.shared.set('focus-view.return-layout', 'terminals');
-    assert.deepEqual(h.view.actionEntries(), ['Exit']);
+    assert.deepEqual(h.view.actionEntries(), ['New Tab', 'Exit']);
     assert.equal(h.view.actionEntries().at(-1), 'Exit');
-    if (method === 'click') h.click('focus-action-0');
-    else h.input.handlers.submit({}, h.cx);
+    if (method === 'click') h.click('focus-action-1');
+    else { h.view.at = 1; h.input.handlers.submit({}, h.cx); }
     assert.deepEqual(h.state.closed, ['dialog']);
     assert.deepEqual(h.state.calls.at(-1), { command: 'layout.switch', args: { name: 'terminals' } });
   }
+});
+
+test('New Tab appends to the current cell via click and T, but not while searching', () => {
+  for (const method of ['click', 'key']) {
+    const tree = model.createLayout(2, 1, [select(1), select(2)]);
+    const h = harness('actions', tree);
+    const id = h.state.props.cell;
+    if (method === 'click') h.click('focus-action-0');
+    else h.view.renderActions().events.on_key_down({ key: 't' }, h.cx);
+    const cell = model.findCell(h.state.tree, id);
+    assert.deepEqual(model.panelTabs(cell), [select(1), null]);
+    assert.equal(model.activeTab(cell), 1);
+    assert.deepEqual(model.panelTabs(model.cells(h.state.tree)[1]), [select(2)]);
+    assert.equal(h.state.overlays.at(-1).props.role, 'picker');
+    assert.equal(h.state.overlays.at(-1).props.cell, id);
+    assert.deepEqual(h.state.closed, ['dialog']);
+  }
+  const h = harness('actions');
+  h.view.searching = true;
+  h.view.renderActions().events.on_key_down({ key: 't' }, h.cx);
+  assert.deepEqual(h.state.calls, []);
 });
 
 test('Ctrl+Q exits from the action menu, including while searching', () => {
