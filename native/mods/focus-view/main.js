@@ -186,7 +186,7 @@ export default class FocusView extends View {
       .border_b_2().border_color(active ? t.accent : t.border)
       .on_mouse_down("left", () => { if (selected) run("pane.focus", { terminal: selected.terminal }); })
       .child(h_flex().items_center().gap(4).min_w(0)
-        .when(active, node => node.child(div().id("focus-cell-active").text_size(10).text_color(t.accent).child("● Focused")))
+        .when(active, node => node.child(div().id("focus-cell-active").text_size(10).text_color(t.accent).child("●")))
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(selected ? t.foreground : t.dim).child(title))
         .child(this.button("focus-replace", selected ? "Replace" : "+ Add", () => this.picker(p.cell)))
         .child(this.button("focus-split-x", "↔", (_event, cx) => this.change(tree => splitCell(tree, p.cell, "right"), cx), count < MAX_CELLS))

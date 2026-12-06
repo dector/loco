@@ -73,7 +73,7 @@ Native `pane.go:*` actions, including `herdr-app do pane.go ...` CLI calls, stil
 ## Controls
 
 - Directional shortcuts move between live, assigned cells using the board's split geometry, preferring cells aligned with the current one. Empty/offline cells are skipped; navigation does not wrap at the board edge.
-- The focused terminal cell has a **2px accent border**, an accented header underline, and a **● Focused** label. Clicking the header title focuses its terminal. The enclosing border follows actual terminal focus within 250ms, including Herdr versions that do not propagate embedded-terminal focus to layout containers.
+- The focused terminal cell has a **2px accent border**, an accented header underline, and a **●** indicator. Clicking the header title focuses its terminal. The enclosing border follows actual terminal focus within 250ms, including Herdr versions that do not propagate embedded-terminal focus to layout containers.
 - **+ Add** in an empty cell: searchable picker across all spaces, tabs, and connected machines.
 - **Replace**: switch that cell's terminal.
 - **↔ / ↕**: split side by side / top and bottom; subdivisions can themselves split.
