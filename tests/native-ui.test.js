@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import * as model from '../native/mods/focus-view/model.js';
 
 function element() {
-  const node = { children: [], events: {}, id: null };
+  const node = { children: [], events: {}, styles: {}, id: null };
   let proxy;
   proxy = new Proxy(node, { get(target, key) {
     if (key in target && key !== 'children' && key !== 'id') return target[key];
@@ -16,6 +16,7 @@ function element() {
     if (key === 'when') return (condition, callback) => condition ? callback(proxy) : proxy;
     if (key.startsWith('on_')) return (...args) => { target.events[key] = args.at(-1); return proxy; };
     if (key === '_node') return target;
+    if (key === 'bg' || key === 'text_color') return value => { target.styles[key] = value; return proxy; };
     return () => proxy;
   }});
   return proxy;
@@ -41,7 +42,7 @@ function harness(role, tree = model.createLayout(), overrides = {}) {
     View: class {}, div: element, h_flex: element, v_flex: element,
     Input: { new: element }, InputState: { new: () => input },
     nextCommand: () => new Promise(resolve => state.commandWaiters.push(resolve)),
-    theme: () => ({}), props: () => state.props, layout: () => state.tree,
+    theme: () => state.theme ?? {}, props: () => state.props, layout: () => state.tree,
     terminalRows: (terminal, from, count) => {
       state.previewReads ??= [];
       state.previewReads.push({ terminal, from, count });
@@ -68,6 +69,23 @@ function harness(role, tree = model.createLayout(), overrides = {}) {
   };
   return { state, view, cx, input, click };
 }
+
+test('native theme colors stay live, including light themes and accent contrast', () => {
+  const h = harness('empty', undefined, { theme: {
+    background: '#ffffff', foreground: '#111111', chrome: '#eeeeee',
+    accent: '#ffff00', accent_foreground: '#000000', blocked: '#aa0000',
+  } });
+  assert.equal(h.view.render().styles.bg, '#ffffff');
+  assert.equal(h.view.button('accent', 'Add', () => {}, true, true).styles.text_color, '#000000');
+  assert.equal(h.view.errorLine().styles.text_color, '#aa0000');
+  h.state.props.role = 'toolbar';
+  assert.equal(h.view.render().styles.bg, '#eeeeee');
+  h.state.theme = { background: '#334455', chrome: '#445566' };
+  assert.equal(h.view.render().styles.bg, '#445566');
+  h.state.props.role = 'empty';
+  assert.equal(h.view.render().styles.bg, '#334455');
+  assert.deepEqual(h.view.colors(), h.state.theme, 'no private dark palette fills theme tokens');
+});
 
 test('cells declare a native focus border and upgrade saved layouts', () => {
   const tree = model.createLayout();

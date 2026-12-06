@@ -5,7 +5,6 @@ import { MOD, ROOT, MAX_CELLS, normalizeLayout, cells, findCell, selection, spli
 
 // Native GPUI only. Cells attach existing terminal sessions; no sessions are spawned,
 // moved, killed, or relabelled by this mod.
-const FALLBACK = { background: "#15171a", surface: "#1c1f23", foreground: "#e5e7eb", muted: "#a0a5ae", dim: "#858b95", border: "#363b43", accent: "#a7d879", hover: "#ffffff12", popover: "#202328" };
 const PAGE_SIZE = 6;
 const RECENT_KEY = "focus-view.recent-terminals";
 const ACTIVE_KEY = "focus-view.active-terminal";
@@ -51,7 +50,8 @@ export default class FocusView extends View {
     }
   }
 
-  colors() { return { ...FALLBACK, ...theme() }; }
+  // Read on every render so native light/dark and custom theme changes stay live.
+  colors() { return theme(); }
   close() { const id = this.options().overlay; if (id) closeOverlay(id); }
   current() { return normalizeLayout(layout()); }
   attempt(action, cx) {
@@ -70,13 +70,13 @@ export default class FocusView extends View {
   button(id, label, action, enabled = true, accent = false) {
     const t = this.colors();
     return div().id(id).px(9).py(5).rounded(5).flex_none().text_size(12)
-      .text_color(enabled ? (accent ? t.background : t.foreground) : t.dim)
+      .text_color(enabled ? (accent ? t.accent_foreground : t.foreground) : t.dim)
       .bg(accent && enabled ? t.accent : t.surface)
       .when(enabled, node => node.cursor_pointer().hover(style => style.bg(accent ? t.accent : t.hover))
         .on_mouse_down("left", (_event, cx) => cx.stop_propagation()).on_click(action))
       .child(label);
   }
-  errorLine() { return div().text_size(11).text_color("#efb1a6").child(this.error || ""); }
+  errorLine() { return div().text_size(11).text_color(this.colors().blocked).child(this.error || ""); }
   dialog(title, subtitle) {
     const t = this.colors();
     return v_flex().id("focus-dialog").track_focus(this.handle).size_full().min_h(0).p(20).gap(12)
@@ -160,7 +160,7 @@ export default class FocusView extends View {
     const t = this.colors();
     let count = 0;
     try { count = cells(this.current()).length; } catch {}
-    return v_flex().size_full().min_w(0).bg(t.surface).px(12).justify_center()
+    return v_flex().size_full().min_w(0).bg(t.chrome).px(12).justify_center()
       .child(h_flex().items_center().gap(10).min_w(0)
         .child(div().font_semibold().text_size(14).child("Focus View"))
         .child(div().text_size(11).text_color(t.dim).child(`${count} / ${MAX_CELLS} cells`))
@@ -182,7 +182,7 @@ export default class FocusView extends View {
     const sourceSpace = selected && spaces().find(space => space.tabs.some(tab => tab.id === tabId));
     const sourceTab = sourceSpace?.tabs.find(tab => tab.id === tabId);
     const title = selected ? `${sourceSpace?.name ?? selected.spaceName} / ${sourceTab?.name ?? selected.tabName} · ${selected.terminal}${live ? "" : " · unavailable"}` : "Empty cell";
-    return v_flex().id("focus-cell-header").size_full().min_w(0).bg(t.surface).px(6).justify_center()
+    return v_flex().id("focus-cell-header").size_full().min_w(0).bg(t.chrome).px(6).justify_center()
       .border_b_2().border_color(active ? t.accent : t.border)
       .on_mouse_down("left", () => { if (selected) run("pane.focus", { terminal: selected.terminal }); })
       .child(h_flex().items_center().gap(4).min_w(0)
@@ -289,7 +289,7 @@ export default class FocusView extends View {
           this.move(event.key === "down" ? 1 : -1, cx); cx.stop_propagation();
         }
       })
-      .child(h_flex().h(36).flex_none().px(10).items_center().bg(t.background).rounded(6).border_1().border_color(t.accent)
+      .child(h_flex().h(36).flex_none().px(10).items_center().bg(t.input).rounded(6).border_1().border_color(t.accent)
         .child(Input.new(this.input).flex_1().h_full().text_size(12).text_color(t.foreground)))
       .child(h_flex().flex_1().min_h(0).gap(12)
         .child(v_flex().id("focus-results").w(440).flex_none().min_h(0).overflow_y_scrollbar().gap(5)
@@ -299,7 +299,7 @@ export default class FocusView extends View {
           const reason = this.disabledReason(entry);
           const on = position === this.at;
           return v_flex().id(`focus-result-${position}`).px(10).py(9).gap(3).rounded(5)
-            .bg(on ? t.hover : t.surface).text_color(reason ? t.dim : t.foreground)
+            .bg(on ? t.selected : t.surface).text_color(reason ? t.dim : t.foreground)
             .on_hover((hovered, cx) => { if (hovered && this.at !== position) { this.at = position; cx.notify(); } })
             .when(!reason, node => node.cursor_pointer().hover(style => style.bg(t.hover)).on_click((_event, cx) => this.choose(entry, cx)))
             .child(div().text_size(12).font_semibold().child(`${entry.space.name} / ${entry.tab.name}${entry.space.machine ? ` · ${entry.space.machine}` : ""}`))
