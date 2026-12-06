@@ -3,8 +3,8 @@ import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { theme, settings, props, layout, layouts, spaces, panes, terminals, agents, run, shared, setShared, openOverlay, closeOverlay, checking, focused, terminalRows, nextCommand, window as appWindow } from "herdr";
 import { MOD, ROOT, MAX_CELLS, PANEL_RADIUS, ACTIVE_BORDER, normalizeLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, catalog, directionalCell, restorePanelVisibility, panelTabs, activeTab, addTab, switchTab, removeTab, attentionQueue, titleSide, moveCell } from "./model.js";
 
-// Native GPUI only. Cells attach existing terminal sessions; no sessions are spawned,
-// moved, killed, or relabelled by this mod.
+// Native GPUI only. Existing sessions are never moved, killed, or relabelled.
+// New Terminal explicitly creates a source tab in the cell's project.
 const PAGE_SIZE = 6;
 const RECENT_KEY = "focus-view.recent-terminals";
 const ACTIVE_KEY = "focus-view.active-terminal";
@@ -42,6 +42,7 @@ export default class FocusView extends View {
     this.filter = "";
     this.handle = cx.focus_handle();
     this.afterMount = callback => cx.timer.after(0, callback);
+    this.after = (ms, callback) => cx.timer.after(ms, callback);
     this.focusOwner = `${Date.now()}-${Math.random()}`;
     if (!this.options().role || this.options().role === "launch") {
       if (!checking()) {
@@ -98,7 +99,7 @@ export default class FocusView extends View {
       this.input.on("change", (_event, cx) => {
         this.filter = this.input.value(); this.at = 0; this.page = 0; this.error = ""; cx.notify();
       });
-      this.input.on("submit", (_event, cx) => this.choose(this.entries()[this.at], cx));
+      this.input.on("submit", (_event, cx) => this.choose(this.pickerEntries()[this.at], cx));
       this.input.focus();
     }
   }
@@ -106,6 +107,7 @@ export default class FocusView extends View {
   // Read on every render so native light/dark and custom theme changes stay live.
   colors() { return theme(); }
   close(cx) {
+    this.pickerClosed = true;
     const id = this.options().overlay;
     if (cx) {
       if (shared(EMPTY_KEY)?.owner === this.focusOwner) setShared(EMPTY_KEY, null);
@@ -572,9 +574,9 @@ export default class FocusView extends View {
         .child(this.button("focus-rename-save", "Save", (_event, cx) => this.rename(cx), true, true)));
   }
 
-  entries() {
+  entries(filter = this.filter) {
     const allTerminals = terminals();
-    const groups = catalog(spaces(), panes(), allTerminals, this.filter);
+    const groups = catalog(spaces(), panes(), allTerminals, filter);
     const recent = shared(RECENT_KEY);
     const history = Array.isArray(recent) ? recent : [];
     const current = focused()?.terminal;
@@ -587,7 +589,56 @@ export default class FocusView extends View {
         return (rank(a) - rank(b)) || ((created.get(b.choice?.terminal) || 0) - (created.get(a.choice?.terminal) || 0));
       });
   }
+  newTerminalSpace() {
+    const cell = findCell(this.current(), this.options().cell);
+    if (!cell) return null;
+    const first = panelTabs(cell).find(Boolean);
+    return first ? spaces().find(space => space.tabs.some(tab => tab.id === first.tabId))
+      : spaces().find(space => space.active);
+  }
+  pickerEntries() {
+    return [{ newTerminal: true }, ...this.entries()];
+  }
+  createTerminal(cx) {
+    this.attempt(() => {
+      const space = this.newTerminalSpace();
+      if (!space) throw new Error("The cell's project is unavailable");
+      const cell = findCell(this.current(), this.options().cell);
+      const target = activeTab(cell);
+      const original = selection(cell)?.terminal;
+      const before = new Set(space.tabs.map(tab => tab.id));
+      this.creatingTerminal = true;
+      run("tab.new", { space: space.id, focus: false });
+      let tries = 0;
+      const attach = () => {
+        if (this.pickerClosed) return;
+        try {
+          const project = spaces().find(item => item.id === space.id);
+          const added = project?.tabs.filter(tab => !before.has(tab.id)) ?? [];
+          if (added.length > 1) throw new Error("Multiple new tabs found; select the new terminal below");
+          const entry = this.entries("").find(item => item.space.id === space.id && item.tab.id === added[0]?.id && item.choice && !this.disabledReason(item));
+          if (entry) {
+            const current = findCell(this.current(), this.options().cell);
+            if (!current || activeTab(current) !== target || selection(current)?.terminal !== original) throw new Error("The cell changed; select the new terminal below");
+            this.creatingTerminal = false;
+            this.choose(entry, cx);
+          } else if (++tries < 100) this.after(100, attach);
+          else throw new Error("New terminal unavailable; refresh or select it below when ready");
+        } catch (error) {
+          this.creatingTerminal = false;
+          this.error = String(error?.message ?? error);
+          cx.notify();
+        }
+      };
+      this.after(0, attach);
+    }, cx);
+  }
   disabledReason(entry) {
+    if (entry?.newTerminal) {
+      if (this.creatingTerminal) return "Creating terminal…";
+      try { return this.newTerminalSpace() ? "" : "The cell's project is unavailable"; }
+      catch { return "Focus View is no longer active"; }
+    }
     if (!entry?.choice) return "No terminal panes · native mod panes cannot be embedded";
     if (entry.choice.unavailable || !terminals().some(terminal => terminal.address === entry.choice.terminal && terminal.state === "live")) return "Terminal unavailable / machine disconnected";
     let used = [];
@@ -596,9 +647,10 @@ export default class FocusView extends View {
     return "";
   }
   choose(entry, cx) {
-    if (!entry) return;
+    if (!entry || this.creatingTerminal) return;
     const reason = this.disabledReason(entry);
     if (reason) { this.error = reason; cx?.notify(); return; }
+    if (entry.newTerminal) return this.createTerminal(cx);
     this.change(tree => assignCell(tree, this.options().cell, entry.choice), cx, true);
     if (!this.error) {
       this.remember(entry.choice.terminal);
@@ -608,7 +660,7 @@ export default class FocusView extends View {
     }
   }
   move(delta, cx) {
-    const entries = this.entries();
+    const entries = this.pickerEntries();
     if (!entries.length) return;
     this.at = (this.at + delta + entries.length) % entries.length;
     this.page = Math.floor(this.at / PAGE_SIZE); cx.notify();
@@ -624,6 +676,10 @@ export default class FocusView extends View {
   }
   renderPreview(entry) {
     const t = this.colors();
+    if (entry?.newTerminal) return v_flex().id("focus-preview").flex_1().p(12).gap(8).bg(t.background).rounded(6)
+      .child(div().font_semibold().child("New Terminal"))
+      .child(div().child("Open a new terminal in the project of this cell group's first tab."))
+      .child(div().text_color(t.muted).child(this.newTerminalSpace()?.name || "Project unavailable"));
     const choice = entry?.choice;
     const lines = this.previewLines(choice?.terminal);
     return v_flex().id("focus-preview").flex_1().min_w(0).min_h(0).p(12).gap(8).bg(t.background).rounded(6)
@@ -642,7 +698,7 @@ export default class FocusView extends View {
       .child(div().text_size(10).text_color(t.dim).child("Recent output snapshot · hover or ↑ ↓ to preview · Enter to add"));
   }
   renderPicker() {
-    const t = this.colors(); const entries = this.entries();
+    const t = this.colors(); const entries = this.pickerEntries();
     this.at = Math.max(0, Math.min(this.at, entries.length - 1));
     const pages = Math.max(1, Math.ceil(entries.length / PAGE_SIZE));
     this.page = Math.min(this.page, pages - 1);
@@ -667,8 +723,8 @@ export default class FocusView extends View {
             .bg(on ? t.selected : t.surface).text_color(reason ? t.dim : t.foreground)
             .on_hover((hovered, cx) => { if (hovered && this.at !== position) { this.at = position; cx.notify(); } })
             .when(!reason, node => node.cursor_pointer().hover(style => style.bg(t.hover)).on_click((_event, cx) => this.choose(entry, cx)))
-            .child(div().text_size(12).font_semibold().child(`${entry.space.name} / ${entry.tab.name}${entry.space.machine ? ` · ${entry.space.machine}` : ""}`))
-            .child(div().text_size(11).truncate().text_color(t.muted).child(reason || `${entry.choice.title || entry.choice.terminal} · ${entry.choice.terminal}${entry.choice.cwd ? ` · ${entry.choice.cwd}` : ""}`));
+            .child(div().text_size(12).font_semibold().child(entry.newTerminal ? "New Terminal" : `${entry.space.name} / ${entry.tab.name}${entry.space.machine ? ` · ${entry.space.machine}` : ""}`))
+            .child(div().text_size(11).truncate().text_color(t.muted).child(reason || (entry.newTerminal ? "Create in this cell group's project" : `${entry.choice.title || entry.choice.terminal} · ${entry.choice.terminal}${entry.choice.cwd ? ` · ${entry.choice.cwd}` : ""}`)));
         })))
         .child(this.renderPreview(entries[this.at])))
       .child(this.errorLine())

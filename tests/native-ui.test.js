@@ -703,6 +703,40 @@ test('cells declare a native focus border and upgrade saved layouts', () => {
   assert.ok(model.cells(upgraded).every(cell => cell.focus.border.color === '#a68b55' && cell.focus.border.width === 2));
   assert.ok(model.cells(tree).every(cell => !cell.focus));
 });
+test('New Terminal leads the picker and uses the first cell tab project, not the active tab', () => {
+  let tree = model.createLayout(1, 1, [select(1)]);
+  tree = model.addTab(tree, model.cells(tree)[0].id, select(2));
+  const h = harness('picker', tree);
+  h.state.spaces[0].tabs = [{ id: 'tab1', name: 'Tab 1' }];
+  h.state.spaces.push({ id: 's2', name: 'Other', active: true, tabs: [{ id: 'tab2', name: 'Tab 2' }] });
+  assert.equal(h.view.pickerEntries()[0].newTerminal, true);
+  assert.equal(h.view.newTerminalSpace().id, 's1');
+  h.view.filter = 'no matching existing terminals';
+  h.input.handlers.submit({}, h.cx);
+  assert.deepEqual(h.state.calls[0], { command: 'tab.new', args: { space: 's1', focus: false } });
+  h.input.handlers.submit({}, h.cx);
+  assert.equal(h.state.calls.length, 1, 'cannot create twice while waiting');
+  h.state.spaces[0].tabs.push({ id: 'new-tab', name: '3' });
+  h.state.panes.push({ tab: 'new-tab', terminal: 'new-term', title: 'Shell' });
+  h.state.terminals.push({ address: 'new-term', state: 'live' });
+  h.state.deferred.shift()();
+  const cell = model.cells(h.state.tree)[0];
+  assert.equal(model.panelTabs(cell)[0].terminal, 't1');
+  assert.equal(model.selection(cell).terminal, 'new-term');
+  assert.deepEqual(h.state.calls.at(-1), { command: 'pane.focus', args: { terminal: 'new-term' } });
+});
+
+test('New Terminal is disabled without a project and stops attaching after dismissal', () => {
+  const empty = harness('picker');
+  assert.ok(empty.view.disabledReason(empty.view.pickerEntries()[0]));
+  const h = harness('picker', model.createLayout(1, 1, [select(1)]));
+  h.view.choose(h.view.pickerEntries()[0], h.cx);
+  h.view.close();
+  h.state.deferred.shift()();
+  assert.equal(h.state.deferred.length, 0);
+  assert.equal(h.state.calls.length, 1);
+});
+
 test('picker sorts by recent use, then creation time, without losing search', () => {
   const h = harness('picker');
   h.state.terminals[0].created_ms = 100;
@@ -731,9 +765,9 @@ test('picker previews recent output and hovering changes selection without assig
   assert.deepEqual(h.view.previewLines('t1'), h.state.output.t1.slice(-20));
   const tree = h.view.render();
   assert.ok(byId(tree, 'focus-preview'));
-  byId(tree, 'focus-result-1').events.on_hover(true, h.cx);
-  assert.equal(h.view.at, 1);
-  assert.deepEqual(h.view.previewLines(h.view.entries()[h.view.at].choice.terminal), ['Agent two is running']);
+  byId(tree, 'focus-result-2').events.on_hover(true, h.cx);
+  assert.equal(h.view.at, 2);
+  assert.deepEqual(h.view.previewLines(h.view.pickerEntries()[h.view.at].choice.terminal), ['Agent two is running']);
   assert.equal(h.state.calls.length, 0);
   h.state.output = {};
   assert.equal(h.view.previewLines('t2'), null);
@@ -880,7 +914,7 @@ test('native picker searches real catalog and assigns a terminal, not a tab sele
   const h = harness('picker');
   h.input.text = 'agent two'; h.input.handlers.change({}, h.cx);
   assert.equal(h.view.entries().length, 1);
-  h.click('focus-result-0');
+  h.click('focus-result-1');
   const selected = model.selection(model.cells(h.state.tree)[0]);
   assert.equal(selected.terminal, 't2');
   assert.equal(selected.tabId, 'tab2');
