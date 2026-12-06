@@ -359,6 +359,9 @@ test('panel footer hides controls until hovered and keeps the title visible', ()
   const h = harness('cell', model.createLayout(1, 1, [select(1)]), { theme: { background: '#202020', chrome: '#303030', accent: '#8040c0' } });
   assert.equal(h.view.render().styles.bg, '#202020');
   assert.equal(byId(h.view.render(), 'focus-cell-title').styles.font_weight, 800);
+  const title = byId(h.view.render(), 'focus-cell-title');
+  assert.equal(title.styles.bg, '#80808026');
+  assert.ok(byId(h.view.render(), 'focus-cell-title-wrap'));
   assert.equal(byId(h.view.render(), 'focus-cell-controls'), null);
   byId(h.view.render(), 'focus-cell-header').events.on_hover(true, h.cx);
   assert.ok(byId(h.view.render(), 'focus-cell-controls'));
