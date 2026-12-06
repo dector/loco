@@ -175,11 +175,19 @@ test('Exit is last and leaves Focus View via click or search submit', () => {
 test('menu indicators distinguish submenus from terminal actions', () => {
   const h = harness('actions');
   const indicator = index => byId(h.view.renderActions(), `focus-action-indicator-${index}`)._node.children[0]._node.asset;
-  assert.equal(indicator(0), 'mods/focus-view/icons/ellipsis.svg');
+  const label = index => byId(h.view.renderActions(), `focus-action-label-${index}`)._node.children[0];
+  assert.equal(indicator(0), 'mods/focus-view/icons/crosshair.svg');
   assert.equal(indicator(1), 'mods/focus-view/icons/chevron-right.svg');
-  assert.equal(indicator(2), 'mods/focus-view/icons/ellipsis.svg');
+  assert.equal(indicator(2), 'mods/focus-view/icons/log-out.svg');
+  assert.equal(label(0), 'Focus on next (0) ...');
+  assert.equal(label(1), '[Tabs]');
+  assert.equal(label(2), 'Exit ...');
+  const row = byId(h.view.renderActions(), 'focus-action-1')._node.children[0]._node.children[0];
+  assert.equal(row._node.children[0]._node.id, 'focus-action-indicator-1');
+  assert.equal(row._node.children[1]._node.id, 'focus-action-label-1');
   h.click('focus-action-1');
-  assert.equal(indicator(0), 'mods/focus-view/icons/ellipsis.svg');
+  assert.equal(indicator(0), 'mods/focus-view/icons/plus.svg');
+  assert.equal(label(0), 'New Tab ...');
 });
 
 test('Tabs submenu opens with T or click; New Tab uses N or click', () => {
