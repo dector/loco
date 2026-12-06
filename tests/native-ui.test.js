@@ -197,7 +197,7 @@ test('Tabs submenu opens with T or click; New Tab uses N or click', () => {
     const id = h.state.props.cell;
     if (method === 'click') h.click('focus-action-1');
     else h.view.renderActions().events.on_key_down({ key: 't' }, h.cx);
-    assert.deepEqual(h.view.actionEntries(), ['New Tab']);
+    assert.deepEqual(h.view.actionEntries(), ['New Tab', 'Close']);
     assert.deepEqual(h.state.closed, []);
     if (method === 'click') h.click('focus-action-0');
     else h.view.renderActions().events.on_key_down({ key: 'n' }, h.cx);
@@ -1126,4 +1126,23 @@ test('toolbar receives directional commands and focuses only live board terminal
   h.state.commandWaiters.shift()('go:right');
   await Promise.resolve();
   assert.deepEqual(h.state.calls, []);
+});
+
+
+test('Tabs Close confirms with Yes by default; Escape cancels', () => {
+  for (const accept of [true, false]) {
+    let tree = model.createLayout(1, 1);
+    const id = model.cells(tree)[0].id;
+    tree = model.assignCell(tree, id, select(1));
+    tree = model.addTab(tree, id, select(2));
+    const h = harness('actions', tree);
+    h.view.setActionMenu('tabs', h.cx);
+    h.view.render().events.on_key_down({ key: 'x' }, h.cx);
+    assert.equal(h.view.confirmYes, true);
+    assert.deepEqual(model.panelTabs(model.cells(h.state.tree)[0]), [select(1), select(2)]);
+    assert.ok(byId(h.view.render(), 'focus-close-tab-yes'));
+    h.view.render().events.on_key_down({ key: accept ? 'enter' : 'escape' }, h.cx);
+    assert.deepEqual(model.panelTabs(model.cells(h.state.tree)[0]), accept ? [select(1)] : [select(1), select(2)]);
+    assert.deepEqual(h.state.closed, ['dialog']);
+  }
 });

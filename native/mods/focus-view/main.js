@@ -681,7 +681,7 @@ export default class FocusView extends View {
   }
   actionEntries() {
     // Attention always leads; Exit always ends the root list.
-    return (this.actionMenu === "tabs" ? ["New Tab"] : [`Focus on next (${this.pendingAttention().length})`, "Tabs", "Exit"])
+    return (this.actionMenu === "tabs" ? ["New Tab", "Close"] : [`Focus on next (${this.pendingAttention().length})`, "Tabs", "Exit"])
       .filter(label => label.toLowerCase().includes(this.filter.toLowerCase()));
   }
   chooseAction(label, cx) {
@@ -690,6 +690,15 @@ export default class FocusView extends View {
       this.close();
       run(`${MOD}.focus-attention`);
     } else if (label === "Tabs") this.setActionMenu("tabs", cx);
+    else if (label === "Close") {
+      const cell = findCell(this.current(), this.options().cell) ?? this.activeCell() ?? findCell(this.current(), shared(CELL_KEY));
+      if (!cell) return;
+      this.closeTabCell = cell.id;
+      this.confirmYes = true;
+      this.searching = false;
+      this.handle.focus();
+      cx?.notify();
+    }
     else if (label === "Exit") this.leave();
     else if (label === "New Tab") {
       const cell = findCell(this.current(), this.options().cell) ?? this.activeCell() ?? findCell(this.current(), shared(CELL_KEY));
@@ -701,7 +710,29 @@ export default class FocusView extends View {
       }
     }
   }
+  renderCloseTab() {
+    const confirm = cx => {
+      if (this.confirmYes) this.change(tree => removeTab(tree, this.closeTabCell), cx, true);
+      else this.close();
+    };
+    return this.dialog("Close this tab?", "Remove the current Focus View tab. The source terminal keeps running.")
+      .on_key_down((event, cx) => {
+        if (event.key === "escape") this.close();
+        else if (event.key === "enter") confirm(cx);
+        else if (["left", "right", "tab", "h", "l"].includes(event.key)) {
+          this.confirmYes = !this.confirmYes; cx.notify();
+        } else return;
+        cx.stop_propagation();
+      })
+      .child(h_flex().gap(8)
+        .child(this.button("focus-close-tab-yes", "Yes", (_event, cx) => {
+          this.confirmYes = true; confirm(cx);
+        }, true, this.confirmYes))
+        .child(this.button("focus-close-tab-no", "No", () => this.close(), true, !this.confirmYes)))
+      .child(this.errorLine());
+  }
   renderActions() {
+    if (this.closeTabCell) return this.renderCloseTab();
     const t = this.colors();
     const entries = this.actionEntries();
     this.at = Math.max(0, Math.min(this.at, entries.length - 1));
@@ -725,6 +756,8 @@ export default class FocusView extends View {
           this.chooseAction("Tabs", cx);
         } else if (!this.searching && this.actionMenu === "tabs" && key === "n") {
           this.chooseAction("New Tab", cx);
+        } else if (!this.searching && this.actionMenu === "tabs" && key === "x") {
+          this.chooseAction("Close", cx);
         } else if (!this.searching && key === "/") {
           this.searching = true; this.input.focus(); cx.notify();
         } else if (key === "down" || key === "up" || (!this.searching && (key === "j" || key === "k"))) {
@@ -748,10 +781,10 @@ export default class FocusView extends View {
         .child(h_flex().items_center()
           .child(h_flex().flex_1().items_center().gap(6)
             .child(div().id(`focus-action-indicator-${index}`).flex_none()
-              .child(svg(`mods/focus-view/icons/${label === "Tabs" ? "chevron-right" : label === "New Tab" ? "plus" : label === "Exit" ? "log-out" : "crosshair"}.svg`).size(14)
+              .child(svg(`mods/focus-view/icons/${label === "Tabs" ? "chevron-right" : label === "New Tab" ? "plus" : label === "Exit" ? "log-out" : label === "Close" ? "x" : "crosshair"}.svg`).size(14)
                 .text_color(this.actionEnabled(label) ? t.muted : t.dim)))
             .child(div().id(`focus-action-label-${index}`).child(label === "Tabs" ? `[${label}]` : `${label} ...`)))
-          .child(div().text_color(this.actionEnabled(label) ? t.muted : t.dim).child(label === "Exit" ? "Ctrl+Q" : label === "Tabs" ? "T" : label === "New Tab" ? "N" : "F")))))
+          .child(div().text_color(this.actionEnabled(label) ? t.muted : t.dim).child(label === "Exit" ? "Ctrl+Q" : label === "Tabs" ? "T" : label === "New Tab" ? "N" : label === "Close" ? "X" : "F")))))
       .when(!entries.length, node => node.child(div().px(8).py(6).text_color(t.muted).child("No matching actions")))
       .child(div().px(8).py(6).text_size(10).text_color(t.dim)
         .child(this.searching ? "Type to filter · Esc navigation" : `j/k navigate · / search · Enter select · Esc ${this.actionMenu ? "back" : "close"}`));
