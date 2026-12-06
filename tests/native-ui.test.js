@@ -16,7 +16,7 @@ function element() {
     if (key === 'when') return (condition, callback) => condition ? callback(proxy) : proxy;
     if (key.startsWith('on_')) return (...args) => { target.events[key] = args.at(-1); return proxy; };
     if (key === '_node') return target;
-    if (['w', 'ml', 'flex_none', 'justify_center', 'absolute', 'right'].includes(key) || key === 'bg' || key === 'text_color' || key === 'font_weight' || key === 'opacity' || key === 'text_size' || key === 'spin' || key === 'tooltip') return value => { target.styles[key] = value; return proxy; };
+    if (['w', 'ml', 'flex_none', 'flex_1', 'justify_center', 'justify_end', 'absolute', 'right'].includes(key) || key === 'bg' || key === 'text_color' || key === 'font_weight' || key === 'opacity' || key === 'text_size' || key === 'spin' || key === 'tooltip') return value => { target.styles[key] = value; return proxy; };
     return () => proxy;
   }});
   return proxy;
@@ -262,7 +262,7 @@ test('single-tab panels have no indicators; small dots follow panel focus colors
   assert.equal(dot.styles.opacity, 1);
 });
 
-test('dots follow the title with equal balancing space to keep the title centered', () => {
+test('dots precede the inward-facing title and status has an independent center lane', () => {
   let tree = model.createLayout(1, 1, [select(1)]);
   const id = model.cells(tree)[0].id;
   tree = model.addTab(tree, id, select(2));
@@ -270,17 +270,43 @@ test('dots follow the title with equal balancing space to keep the title centere
   let header = h.view.renderCell();
   const cluster = byId(header, 'focus-cell-title-cluster');
   assert.deepEqual(cluster._node.children.map(child => child._node.id), [
-    'focus-tab-balance', 'focus-cell-title', 'focus-tab-indicators',
+    'focus-tab-indicators', 'focus-cell-title',
   ]);
-  const dots = byId(header, 'focus-tab-indicators');
-  assert.equal(byId(header, 'focus-tab-balance').styles.w, dots.styles.w + dots.styles.ml);
-  assert.equal(dots.styles.absolute, undefined);
-  assert.ok('justify_center' in byId(header, 'focus-cell-title-wrap').styles);
+  assert.ok(byId(byId(header, 'focus-footer-right'), 'focus-cell-title'));
+  assert.ok('justify_end' in byId(header, 'focus-footer-right').styles);
+  assert.ok('flex_1' in byId(header, 'focus-footer-left').styles);
+  assert.ok('flex_1' in byId(header, 'focus-footer-right').styles);
   h.view.headerHovered = true;
   header = h.view.renderCell();
   assert.equal(byId(header, 'focus-tab-balance'), null);
   assert.ok(byId(header, 'focus-tab-indicators'));
   assert.ok(byId(header, 'focus-cell-controls'));
+});
+
+test('title side follows weighted horizontal position, including nested splits', () => {
+  let tree = model.createLayout(2, 1, [select(1), select(2)]);
+  let [left, right] = model.cells(tree);
+  assert.equal(model.titleSide(tree, left.id), 'right');
+  assert.equal(model.titleSide(tree, right.id), 'left');
+  for (const [cell, side] of [[left, 'right'], [right, 'left']]) {
+    const h = harness('cell', tree, { props: { role: 'cell', cell: cell.id }, agents: [{ address: model.selection(cell).terminal, status: 'working' }] });
+    const footer = h.view.renderCell();
+    assert.ok(byId(byId(footer, `focus-footer-${side}`), 'focus-cell-title'));
+    assert.ok(byId(byId(footer, 'focus-footer-center'), 'focus-status-spinner'));
+    h.view.headerHovered = true;
+    const hovered = h.view.renderCell();
+    assert.ok(byId(byId(hovered, `focus-footer-${side === 'left' ? 'right' : 'left'}`), 'focus-cell-controls'));
+    assert.ok(byId(byId(hovered, 'focus-footer-center'), 'focus-status-spinner'));
+  }
+  tree = model.splitCell(tree, right.id, 'down');
+  for (const cell of model.cells(tree).slice(1)) assert.equal(model.titleSide(tree, cell.id), 'left');
+  // Uneven splits may cross the midpoint; use their centers rather than column indices.
+  const row = tree.children[1].children[0];
+  row.children[0].size = { weight: 1 };
+  row.children[1].size = { weight: 4 };
+  assert.equal(model.titleSide(tree, left.id), 'right');
+  assert.equal(model.titleSide(tree, right.id), 'left');
+  assert.equal(model.titleSide(model.createLayout(1, 1), 'missing'), 'right');
 });
 
 test('panel dots switch only that panel and focus the selected session', () => {

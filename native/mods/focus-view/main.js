@@ -1,7 +1,7 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { theme, props, layout, layouts, spaces, panes, terminals, agents, run, shared, setShared, openOverlay, closeOverlay, checking, focused, terminalRows, nextCommand, window as appWindow } from "herdr";
-import { MOD, ROOT, MAX_CELLS, PANEL_RADIUS, ACTIVE_BORDER, normalizeLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, catalog, directionalCell, restorePanelVisibility, panelTabs, activeTab, addTab, switchTab, removeTab, attentionQueue } from "./model.js";
+import { MOD, ROOT, MAX_CELLS, PANEL_RADIUS, ACTIVE_BORDER, normalizeLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, catalog, directionalCell, restorePanelVisibility, panelTabs, activeTab, addTab, switchTab, removeTab, attentionQueue, titleSide } from "./model.js";
 
 // Native GPUI only. Cells attach existing terminal sessions; no sessions are spawned,
 // moved, killed, or relabelled by this mod.
@@ -446,8 +446,8 @@ export default class FocusView extends View {
   }
   renderCell() {
     const t = this.colors(); const p = this.options();
-    let cell; let count = 0;
-    try { const tree = this.current(); cell = findCell(tree, p.cell); count = cells(tree).length; } catch {}
+    let cell; let count = 0; let side = "right";
+    try { const tree = this.current(); cell = findCell(tree, p.cell); count = cells(tree).length; side = titleSide(tree, p.cell); } catch {}
     const selected = cell ? selection(cell) : p.selection;
     const live = selected && terminals().some(terminal => terminal.address === selected.terminal && terminal.state === "live");
     const sourcePane = selected && panes().find(pane => pane.terminal === selected.terminal);
@@ -464,31 +464,36 @@ export default class FocusView extends View {
     const spacedTitle = Array.from(title).join("\u2002");
     const tabs = cell ? panelTabs(cell) : [];
     const indicatorWidth = tabs.length > 1 ? tabs.length * 7 + (tabs.length - 1) * 4 : 0;
+    const titleGroup = h_flex().id("focus-cell-title-wrap").min_w(0).px(6)
+      .child(h_flex().id("focus-cell-title-cluster").min_w(0).items_center().gap(6)
+        .when(indicatorWidth > 0, node => node.child(h_flex().id("focus-tab-indicators").flex_none().w(indicatorWidth).items_center().gap(4)
+          .children(tabs.map((_tab, index) => div().id(`focus-tab-${index}`).w(7).flex_none().text_center().text_size(7)
+            .text_color(active ? ACTIVE_BORDER.color : t.foreground).opacity(active ? 1 : 0.55)
+            .cursor_pointer().on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+            .on_click(() => this.cycleTab(index - activeTab(cell), p.cell))
+            .child(index === activeTab(cell) ? "●" : "○")))))
+        .child(div().id("focus-cell-title").min_w(0).px(6).py(1).rounded(3).bg("#80808026").truncate()
+          .when(!this.headerHovered, node => node.font_weight(800))
+          .text_size(11).text_color(active ? ACTIVE_BORDER.color : t.foreground).opacity(active ? 1 : 0.55)
+          .child(this.headerHovered ? sourceTitle : spacedTitle)));
+    const controls = h_flex().id("focus-cell-controls").flex_none().items_center().gap(4).bg(background)
+      .child(this.button("focus-replace", selected ? "Replace" : "+ Add", () => this.picker(p.cell)))
+      .child(this.button("focus-split-x", "↔", (_event, cx) => this.change(tree => splitCell(tree, p.cell, "right"), cx), count < MAX_CELLS))
+      .child(this.button("focus-split-y", "↕", (_event, cx) => this.change(tree => splitCell(tree, p.cell, "down"), cx), count < MAX_CELLS))
+      .child(this.button("focus-cell-menu", "…", () => openOverlay({ mod: MOD, props: { role: "cell-menu", cell: p.cell }, width: 490, height: 470 })));
+    // Equal-width side lanes keep status centered, independent of title length.
+    const lane = (position, hasTitle) => h_flex().id(`focus-footer-${position}`).flex_1().min_w(0).overflow_hidden().items_center()
+      .when(position === "right", node => node.justify_end())
+      .when(hasTitle, node => node.child(titleGroup))
+      .when(!hasTitle && Boolean(this.headerHovered), node => node.child(controls));
     return v_flex().id("focus-cell-header").track_focus(this.handle).size_full().min_w(0).bg(background).px(6).justify_center()
       .on_hover((hovered, cx) => { this.headerHovered = hovered; cx.notify(); })
       .on_mouse_down("left", () => this.focusCell(p.cell))
-      .child(h_flex().relative().items_center().justify_center().min_w(0).w_full().h_full()
-        .child(h_flex().id("focus-cell-title-wrap").flex_1().min_w(0).px(6)
-          .when(!this.headerHovered, node => node.justify_center())
-          .child(h_flex().id("focus-cell-title-cluster").min_w(0).items_center()
-            // Balance the dots plus their gap, not the combined title/dot group.
-            .when(indicatorWidth > 0 && !this.headerHovered, node => node.child(
-              div().id("focus-tab-balance").w(indicatorWidth + 6).flex_none()))
-            .when(Boolean(status), node => node.child(this.statusMark(status).mr(6)))
-            .child(div().id("focus-cell-title").min_w(0).px(6).py(1).rounded(3).bg("#80808026").truncate()
-              .when(!this.headerHovered, node => node.text_center().font_weight(800))
-              .text_size(11).text_color(active ? ACTIVE_BORDER.color : t.foreground).opacity(active ? 1 : 0.55).child(this.headerHovered ? sourceTitle : spacedTitle))
-            .when(indicatorWidth > 0, node => node.child(h_flex().id("focus-tab-indicators").flex_none().w(indicatorWidth).ml(6).items_center().gap(4)
-              .children(tabs.map((_tab, index) => div().id(`focus-tab-${index}`).w(7).flex_none().text_center().text_size(7)
-                .text_color(active ? ACTIVE_BORDER.color : t.foreground).opacity(active ? 1 : 0.55)
-                .cursor_pointer().on_mouse_down("left", (_event, cx) => cx.stop_propagation())
-                .on_click(() => this.cycleTab(index - activeTab(cell), p.cell))
-                .child(index === activeTab(cell) ? "●" : "○")))))))
-        .when(Boolean(this.headerHovered), node => node.child(h_flex().id("focus-cell-controls").flex_none().items_center().gap(4).bg(background)
-          .child(this.button("focus-replace", selected ? "Replace" : "+ Add", () => this.picker(p.cell)))
-          .child(this.button("focus-split-x", "↔", (_event, cx) => this.change(tree => splitCell(tree, p.cell, "right"), cx), count < MAX_CELLS))
-          .child(this.button("focus-split-y", "↕", (_event, cx) => this.change(tree => splitCell(tree, p.cell, "down"), cx), count < MAX_CELLS))
-          .child(this.button("focus-cell-menu", "…", () => openOverlay({ mod: MOD, props: { role: "cell-menu", cell: p.cell }, width: 490, height: 470 }))))))
+      .child(h_flex().items_center().min_w(0).w_full().h_full()
+        .child(lane("left", side === "left"))
+        .child(h_flex().id("focus-footer-center").flex_none().items_center().justify_center()
+          .when(Boolean(status), node => node.child(this.statusMark(status))))
+        .child(lane("right", side === "right")))
       .when(Boolean(this.error), node => node.child(this.errorLine()));
   }
   renderEmpty() {

@@ -210,6 +210,29 @@ export function directionalTerminal(layout, terminal, direction, live) {
 function directionalTarget(layout, id, direction, eligible) {
   const axis = { left: 0, right: 0, up: 1, down: 1 }[direction];
   if (axis === undefined) return null;
+  const boxes = cellBoxes(layout);
+  const from = boxes.find(box => box.id === id);
+  if (!from) return null;
+  const sign = direction === 'left' || direction === 'up' ? -1 : 1;
+  const center = box => axis === 0 ? box.x + box.width / 2 : box.y + box.height / 2;
+  const cross = box => axis === 0 ? [box.y, box.y + box.height] : [box.x, box.x + box.width];
+  const [start, end] = cross(from);
+  const candidates = boxes.filter(box => box !== from && eligible(box) && sign * (center(box) - center(from)) > 1e-9)
+    .map(box => {
+      const [a, b] = cross(box);
+      return { box, aligned: Math.min(end, b) - Math.max(start, a) > 1e-9,
+        distance: Math.abs(center(box) - center(from)), cross: Math.abs((a + b - start - end) / 2) };
+    });
+  candidates.sort((a, b) => Number(b.aligned) - Number(a.aligned) || a.distance - b.distance || a.cross - b.cross);
+  return candidates[0]?.box ?? null;
+}
+
+// Approximate horizontal position from split weights; no screen measurements needed.
+export function titleSide(layout, id) {
+  const box = cellBoxes(layout).find(box => box.id === id);
+  return box && box.x + box.width / 2 > 0.5 + 1e-9 ? 'left' : 'right';
+}
+function cellBoxes(layout) {
   const result = normalizeLayout(layout);
   const boxes = [];
   function walk(node, x, y, width, height) {
@@ -229,20 +252,7 @@ function directionalTarget(layout, id, direction, eligible) {
     }
   }
   walk(result.children[1], 0, 0, 1, 1);
-  const from = boxes.find(box => box.id === id);
-  if (!from) return null;
-  const sign = direction === 'left' || direction === 'up' ? -1 : 1;
-  const center = box => axis === 0 ? box.x + box.width / 2 : box.y + box.height / 2;
-  const cross = box => axis === 0 ? [box.y, box.y + box.height] : [box.x, box.x + box.width];
-  const [start, end] = cross(from);
-  const candidates = boxes.filter(box => box !== from && eligible(box) && sign * (center(box) - center(from)) > 1e-9)
-    .map(box => {
-      const [a, b] = cross(box);
-      return { box, aligned: Math.min(end, b) - Math.max(start, a) > 1e-9,
-        distance: Math.abs(center(box) - center(from)), cross: Math.abs((a + b - start - end) / 2) };
-    });
-  candidates.sort((a, b) => Number(b.aligned) - Number(a.aligned) || a.distance - b.distance || a.cross - b.cross);
-  return candidates[0]?.box ?? null;
+  return boxes;
 }
 function editable(layout, id) {
   const result = normalizeLayout(layout);
