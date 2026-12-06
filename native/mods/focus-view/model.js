@@ -174,9 +174,18 @@ export function normalizeLayout(layout) {
     if ([28, 36].includes(header.size?.px)) header.size = { px: 22 };
     if (cell.children.length === 1) {
       validateTabs(header.content.props, message => { throw new Error(`Invalid focus layout: ${message}`); });
-      header.content.props.selection = null;
-      if (Object.hasOwn(header.content.props, 'tabs')) header.content.props.tabs[header.content.props.activeTab] = null;
-      cell.children.unshift({ id: `${cell.id}-body`, type: 'block', content: { mod: MOD, props: { role: 'empty', cell: cell.id } } });
+      const props = header.content.props;
+      if (props.tabs?.length > 1) {
+        props.tabs.splice(props.activeTab, 1);
+        props.activeTab = Math.max(0, props.activeTab - 1);
+        props.selection = props.tabs[props.activeTab];
+      } else {
+        props.selection = null;
+        if (props.tabs) props.tabs[0] = null;
+      }
+      cell.children.unshift({ id: `${cell.id}-body`, type: 'block', content: props.selection
+        ? { terminal: props.selection.terminal }
+        : { mod: MOD, props: { role: 'empty', cell: cell.id } } });
     } else if (cell.children.length === 2 && cell.children[0] === header) {
       cell.children.reverse();
     }
@@ -329,7 +338,7 @@ export function removeTab(layout, id) {
   if (panelTabs(cell).length === 1) setActiveSelection(cell, null);
   else {
     props.tabs.splice(props.activeTab, 1);
-    props.activeTab = Math.min(props.activeTab, props.tabs.length - 1);
+    props.activeTab = Math.max(0, props.activeTab - 1);
     setActiveSelection(cell, props.tabs[props.activeTab]);
   }
   return finish(result);

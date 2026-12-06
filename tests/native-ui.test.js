@@ -37,7 +37,7 @@ function harness(role, tree = model.createLayout(), overrides = {}) {
     terminals: [{ address: 't1', state: 'live' }, { address: 't2', state: 'live' }],
   };
   Object.assign(state, overrides);
-  const input = { handlers: {}, text: '', on(name, callback) { this.handlers[name] = callback; }, value() { return this.text; }, focus() {} };
+  const input = { handlers: {}, text: '', on(name, callback) { this.handlers[name] = callback; }, value() { return this.text; }, focus() {}, blur() { state.inputBlurred = true; } };
   const imports = {
     View: class {}, div: element, svg: path => { const el = element(); el._node.asset = path; return el; }, h_flex: element, v_flex: element,
     Input: { new: element }, InputState: { new: options => { input.text = options?.value ?? ''; return input; } },
@@ -59,7 +59,7 @@ function harness(role, tree = model.createLayout(), overrides = {}) {
     .split('\n').filter(line => !line.startsWith('import ')).join('\n').replace('export default class FocusView', 'return class FocusView');
   const FocusView = new Function(...Object.keys(imports), source)(...Object.values(imports));
   const view = new FocusView();
-  const cx = { spawn: callback => state.tasks.push(callback), focus_handle: () => ({ focus() { state.handleFocused = true; }, is_focused() { return Boolean(state.handleFocused); } }), notify() {}, stop_propagation() {}, timer: { after: (_ms, callback) => state.deferred.push(callback), every: (_ms, callback) => state.timers.push(callback) } };
+  const cx = { spawn: callback => state.tasks.push(callback), focus_handle: () => ({ focus() { state.handleFocused = true; }, is_focused() { return Boolean(state.handleFocused); } }), notify() {}, stop_propagation() {}, timer: { after: (ms, callback) => { (state.delays ??= []).push(ms); state.deferred.push(() => callback(cx)); }, every: (_ms, callback) => state.timers.push(callback) } };
   view.init(state.props, cx);
   const click = id => {
     const node = byId(state.props.role === 'toolbar' ? view.renderToolbarPanel() : view.render(), id);
@@ -723,6 +723,13 @@ test('New Terminal leads the picker and uses the first cell tab project, not the
   const cell = model.cells(h.state.tree)[0];
   assert.equal(model.panelTabs(cell)[0].terminal, 't1');
   assert.equal(model.selection(cell).terminal, 'new-term');
+  assert.deepEqual(h.state.closed, [], 'keep picker open while the terminal mounts');
+  assert.equal(h.state.calls.at(-1).command, 'layout.set');
+  assert.equal(h.state.delays.at(-1), 150);
+  h.input.handlers.submit({}, h.cx);
+  assert.equal(h.state.deferred.length, 1, 'ignore duplicate submissions during the grace period');
+  h.state.deferred.shift()();
+  assert.deepEqual(h.state.closed, ['dialog']);
   assert.deepEqual(h.state.calls.at(-1), { command: 'pane.focus', args: { terminal: 'new-term' } });
   assert.ok(h.state.calls.some(call => call.command === 'focus-view.focus-assignment'));
   assert.equal(h.state.deferred.length, 0, 'no focus timer may belong to the closed picker');
@@ -733,6 +740,92 @@ test('New Terminal leads the picker and uses the first cell tab project, not the
   toolbar.state.deferred.shift()();
   assert.deepEqual(toolbar.state.calls.at(-1), { command: 'pane.focus', args: { terminal: 'new-term' } });
   assert.equal(toolbar.state.shared.get('focus-view.tab-focus'), null);
+});
+
+test('picker timers use their own live context after the submit handler expires', () => {
+  const h = harness('picker', model.createLayout(1, 1, [select(1)]));
+  let valid = true;
+  const eventCx = { notify() { if (!valid) throw new Error('cx is not valid'); } };
+  h.view.choose(h.view.pickerEntries()[0], eventCx);
+  valid = false;
+  h.state.spaces[0].tabs.push({ id: 'new-tab', name: 'New' });
+  h.state.panes.push({ tab: 'new-tab', terminal: 'new-term', title: 'Shell' });
+  h.state.terminals.push({ address: 'new-term', state: 'live' });
+  assert.doesNotThrow(() => h.state.deferred.shift()());
+  h.state.shared.set('focus-view.tab-focus', null);
+  assert.doesNotThrow(() => h.state.deferred.shift()());
+  assert.deepEqual(h.state.closed, ['dialog']);
+  assert.equal(h.view.error, '');
+  assert.deepEqual(h.state.calls.at(-1), { command: 'pane.focus', args: { terminal: 'new-term' } });
+});
+
+test('closing picker during mount wait cancels focus without undoing assignment', () => {
+  const h = harness('picker', model.createLayout(1, 1, [select(1)]));
+  h.view.choose(h.view.entries().find(entry => entry.choice.terminal === 't2'), h.cx);
+  h.view.close();
+  h.state.deferred.shift()();
+  assert.equal(model.selection(model.cells(h.state.tree)[0]).terminal, 't2');
+  assert.equal(h.state.shared.get('focus-view.tab-focus'), null);
+  assert.ok(!h.state.calls.some(call => call.command === 'pane.focus' || call.command === 'focus-view.focus-assignment'));
+});
+
+test('terminal disconnect during mount wait keeps picker open with an error', () => {
+  const h = harness('picker', model.createLayout(1, 1, [select(1)]));
+  h.view.choose(h.view.entries().find(entry => entry.choice.terminal === 't2'), h.cx);
+  h.state.terminals = [];
+  h.state.deferred.shift()();
+  assert.match(h.view.error, /unavailable/);
+  assert.deepEqual(h.state.closed, []);
+  assert.equal(h.view.assigningTerminal, false);
+  assert.equal(h.state.shared.get('focus-view.tab-focus'), null);
+});
+
+test('closing cell tabs hands keyboard focus to the previous tab or empty cell', () => {
+  for (const role of ['actions', 'cell-menu']) {
+    for (const populated of [true, false]) {
+      let tree = model.createLayout(1, 1, populated ? [select(1)] : []);
+      if (populated) {
+        tree = model.addTab(tree, model.cells(tree)[0].id, select(2));
+        tree = model.addTab(tree, model.cells(tree)[0].id, { ...select(3) });
+        tree = model.switchTab(tree, model.cells(tree)[0].id, -1);
+      }
+      const h = harness(role, tree);
+      h.state.terminals.push({ address: 't3', state: 'live' });
+      if (role === 'actions') {
+        h.view.chooseAction('Close', h.cx);
+        h.view.renderCloseTab().events.on_key_down({ key: 'enter' }, h.cx);
+      } else h.click('focus-remove-tab');
+      const cell = model.cells(h.state.tree)[0];
+      assert.equal(model.selection(cell)?.terminal ?? null, populated ? 't1' : null);
+      assert.equal(model.activeTab(cell), 0);
+      assert.ok(h.state.calls.some(call => call.command === 'focus-view.focus-assignment'));
+      const toolbar = harness('toolbar', h.state.tree, { shared: h.state.shared, isChecking: true });
+      toolbar.state.isChecking = false;
+      toolbar.view.finishAssignmentFocus();
+      toolbar.state.deferred.shift()();
+      if (populated) assert.deepEqual(toolbar.state.calls.at(-1), { command: 'pane.focus', args: { terminal: 't1' } });
+      else {
+        assert.equal(toolbar.state.handleFocused, true);
+        assert.equal(toolbar.state.shared.get('focus-view.empty-focus').cell, cell.id);
+      }
+    }
+  }
+});
+
+test('closed source terminal restores the previous cell tab and queues keyboard focus', () => {
+  let tree = model.createLayout(1, 1, [select(1)]);
+  const id = model.cells(tree)[0].id;
+  tree = model.addTab(tree, id, select(2));
+  model.cells(tree)[0].children.shift();
+  const h = harness('toolbar', tree, { isChecking: true });
+  h.state.isChecking = false;
+  h.state.shared.set('focus-view.active-cell', id);
+  h.view.syncFocusBorder();
+  assert.equal(model.selection(model.cells(h.state.tree)[0]).terminal, 't1');
+  assert.ok(h.state.calls.some(call => call.command === 'focus-view.focus-assignment'));
+  h.view.finishAssignmentFocus();
+  h.state.deferred.shift()();
+  assert.deepEqual(h.state.calls.at(-1), { command: 'pane.focus', args: { terminal: 't1' } });
 });
 
 test('assignment focus handoff preserves the new border and cancels stale targets', () => {
@@ -940,6 +1033,8 @@ test('native picker searches real catalog and assigns a terminal, not a tab sele
   h.input.text = 'agent two'; h.input.handlers.change({}, h.cx);
   assert.equal(h.view.entries().length, 1);
   h.click('focus-result-1');
+  assert.deepEqual(h.state.closed, []);
+  h.state.deferred.shift()();
   const selected = model.selection(model.cells(h.state.tree)[0]);
   assert.equal(selected.terminal, 't2');
   assert.equal(selected.tabId, 'tab2');

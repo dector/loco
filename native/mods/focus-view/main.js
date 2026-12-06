@@ -109,6 +109,7 @@ export default class FocusView extends View {
   colors() { return theme(); }
   close(cx) {
     this.pickerClosed = true;
+    if (this.assigningTerminal && shared(TAB_FOCUS_KEY)?.token === this.assignmentToken) setShared(TAB_FOCUS_KEY, null);
     const id = this.options().overlay;
     if (cx) {
       if (shared(EMPTY_KEY)?.owner === this.focusOwner) setShared(EMPTY_KEY, null);
@@ -150,7 +151,7 @@ export default class FocusView extends View {
         .on_mouse_down("left", (_event, cx) => cx.stop_propagation()).on_click(action))
       .child(label);
   }
-  errorLine() { return div().text_size(11).text_color(this.colors().blocked).child(this.error || ""); }
+  errorLine() { return div().text_size(11).text_color(this.colors().blocked).child(this.error || (this.assigningTerminal ? "Opening terminal…" : "")); }
   dialog(title, subtitle) {
     const t = this.colors();
     return v_flex().id("focus-dialog").track_focus(this.handle).size_full().min_h(0).p(20).gap(12)
@@ -411,13 +412,16 @@ export default class FocusView extends View {
     if (checking() || shared("layout") !== MOD || !appWindow()?.visible) return;
     const original = layout();
     if (original?.id !== ROOT) return;
-    const active = this.activeCell(original)?.id;
+    const recovering = cells(original).find(cell => cell.id === shared(CELL_KEY) && cell.children?.length === 1);
+    const active = recovering?.id ?? this.activeCell(original)?.id;
     const border = cell => cell.id === active ? ACTIVE_BORDER : { width: ACTIVE_BORDER.width, color: "border" };
     if (!cells(original).some(cell => cell.radius !== PANEL_RADIUS || cell.border?.color !== border(cell).color || cell.border?.width !== border(cell).width || cell.focus?.border?.color !== ACTIVE_BORDER.color || cell.focus?.border?.width !== ACTIVE_BORDER.width || cell.children?.[0]?.content?.props?.role === "cell" || cell.children?.some(child => child.content?.props?.role === "cell" && [28, 36].includes(child.size?.px)))) return;
     this.attempt(() => {
       const next = normalizeLayout(original);
       for (const cell of cells(next)) cell.border = { ...border(cell) };
+      if (recovering) this.prepareCellFocus(next, recovering.id);
       run("layout.set", { layout: next });
+      if (recovering) run(`${MOD}.focus-assignment`);
     });
   }
   revealToolbar(event) {
@@ -550,9 +554,7 @@ export default class FocusView extends View {
         }
       }))
       .child(this.button("focus-remove-tab", "Remove tab · keep terminal running", (_event, cx) => {
-        choose(tree => removeTab(tree, id), cx);
-        const terminal = selection(findCell(this.current(), id))?.terminal;
-        if (terminal) run("pane.focus", { terminal });
+        this.closePanelTab(id, cx);
       }))
       .children(SPLITS.map(split => this.button(`focus-menu-${split.id}`, split.label,
         (_event, cx) => choose(tree => splitCell(tree, id, split.direction), cx), cells(this.current()).length < MAX_CELLS)))
@@ -611,7 +613,7 @@ export default class FocusView extends View {
       this.creatingTerminal = true;
       run("tab.new", { space: space.id, focus: false });
       let tries = 0;
-      const attach = () => {
+      const attach = timerCx => {
         if (this.pickerClosed) return;
         try {
           const project = spaces().find(item => item.id === space.id);
@@ -622,13 +624,13 @@ export default class FocusView extends View {
             const current = findCell(this.current(), this.options().cell);
             if (!current || activeTab(current) !== target || selection(current)?.terminal !== original) throw new Error("The cell changed; select the new terminal below");
             this.creatingTerminal = false;
-            this.choose(entry, cx);
+            this.choose(entry, timerCx);
           } else if (++tries < 100) this.after(100, attach);
           else throw new Error("New terminal unavailable; refresh or select it below when ready");
         } catch (error) {
           this.creatingTerminal = false;
           this.error = String(error?.message ?? error);
-          cx.notify();
+          timerCx.notify();
         }
       };
       this.after(0, attach);
@@ -647,6 +649,29 @@ export default class FocusView extends View {
     if (used.some(selected => selected.terminal === entry.choice.terminal)) return "Already in this view";
     return "";
   }
+  prepareCellFocus(tree, id) {
+    const cell = findCell(tree, id);
+    const pending = { cell: id, terminal: selection(cell)?.terminal ?? null,
+      token: `${this.focusOwner}-${this.tabFocusSequence = (this.tabFocusSequence ?? 0) + 1}` };
+    cell.border = { ...ACTIVE_BORDER };
+    setShared(CELL_KEY, id);
+    setShared(EMPTY_KEY, null);
+    setShared(TAB_FOCUS_KEY, pending);
+    setShared(ACTIVE_KEY, pending.terminal);
+    return pending;
+  }
+  closePanelTab(id, cx) {
+    let pending;
+    this.change(tree => {
+      const next = removeTab(tree, id);
+      pending = this.prepareCellFocus(next, id);
+      return next;
+    }, cx, true);
+    if (!this.error) {
+      run(`${MOD}.focus-assignment`);
+      if (pending.terminal) run("pane.focus", { terminal: pending.terminal });
+    }
+  }
   finishAssignmentFocus() {
     // This runs on the persistent toolbar, never on the dismissed picker.
     const pending = shared(TAB_FOCUS_KEY);
@@ -656,14 +681,14 @@ export default class FocusView extends View {
       this.attempt(() => {
         if (shared("layout") !== MOD || !appWindow()?.visible || shared(ZOOM_KEY)?.overlay) return;
         const cell = findCell(this.current(), pending.cell);
-        if (selection(cell)?.terminal !== pending.terminal) return;
+        if (!cell || (selection(cell)?.terminal ?? null) !== pending.terminal) return;
         this.focusCell(pending.cell);
       });
       if (shared(TAB_FOCUS_KEY)?.token === pending.token) setShared(TAB_FOCUS_KEY, null);
     });
   }
   choose(entry, cx) {
-    if (!entry || this.creatingTerminal) return;
+    if (!entry || this.creatingTerminal || this.assigningTerminal) return;
     const reason = this.disabledReason(entry);
     if (reason) { this.error = reason; cx?.notify(); return; }
     if (entry.newTerminal) return this.createTerminal(cx);
@@ -678,14 +703,35 @@ export default class FocusView extends View {
       setShared(EMPTY_KEY, null);
       setShared(TAB_FOCUS_KEY, pending);
       return next;
-    }, cx, true);
+    }, cx);
     if (!this.error) {
+      this.assigningTerminal = true;
+      this.assignmentToken = pending.token;
       this.remember(entry.choice.terminal);
-      setShared("focus-view.active-cell", this.options().cell);
-      // Queue the handoff now. Picker-owned timers are destroyed on close.
-      run(`${MOD}.focus-assignment`);
-      run("pane.focus", { terminal: entry.choice.terminal });
       setShared(ACTIVE_KEY, entry.choice.terminal);
+      // Mount the destination behind the still-open picker first. This is a
+      // short grace period, not a native readiness guarantee.
+      this.after(150, timerCx => {
+        this.assigningTerminal = false;
+        if (this.pickerClosed || this.assignmentToken !== pending.token) return;
+        this.attempt(() => {
+          if (shared("layout") !== MOD || selection(findCell(this.current(), pending.cell))?.terminal !== pending.terminal) {
+            setShared(TAB_FOCUS_KEY, null);
+            return;
+          }
+          if (!terminals().some(item => item.address === pending.terminal && item.state === "live")) {
+            setShared(TAB_FOCUS_KEY, null);
+            throw new Error("Terminal unavailable; choose another terminal");
+          }
+          // Reestablish the handoff if intervening focus updates cleared it.
+          setShared(CELL_KEY, pending.cell);
+          setShared(TAB_FOCUS_KEY, pending);
+          this.close();
+          // Queue directly: no picker-owned callback should survive closure.
+          run(`${MOD}.focus-assignment`);
+          run("pane.focus", { terminal: pending.terminal });
+        }, timerCx);
+      });
     }
   }
   move(delta, cx) {
@@ -832,7 +878,7 @@ export default class FocusView extends View {
   }
   renderCloseTab() {
     const confirm = cx => {
-      if (this.confirmYes) this.change(tree => removeTab(tree, this.closeTabCell), cx, true);
+      if (this.confirmYes) this.closePanelTab(this.closeTabCell, cx);
       else this.close();
     };
     return this.dialog("Close this tab?", "Remove the current Focus View tab. The source terminal keeps running.")

@@ -450,6 +450,18 @@ test('tab operations clone inputs, mount only active terminals, wrap and preserv
   safety(layout);
 });
 
+test('closing a middle tab selects its predecessor, not its successor', () => {
+  let layout = createLayout(1, 1, [chosen(1)]);
+  const id = cells(layout)[0].id;
+  layout = addTab(layout, id, chosen(2));
+  layout = addTab(layout, id, chosen(3));
+  layout = switchTab(layout, id, -1);
+  const closed = removeTab(freeze(layout), id);
+  assert.deepEqual(panelTabs(cells(closed)[0]), [chosen(1), chosen(3)]);
+  assert.equal(activeTab(cells(closed)[0]), 0);
+  assert.deepEqual(selection(cells(closed)[0]), chosen(1));
+});
+
 test('tabs reject duplicate terminals, malformed selections, indices and active selection mismatches', () => {
   const source = createLayout(2, 1, [chosen(1), chosen(2)]);
   const id = cells(source)[0].id;
@@ -474,20 +486,20 @@ test('tabs reject duplicate terminals, malformed selections, indices and active 
   for (const operation of [addTab, switchTab, removeTab]) assert.throws(() => operation(layout, 'missing', 1), /not found/);
 });
 
-test('body removal clears only the active tab and reshape retains inactive assignments', () => {
+test('body removal selects the previous tab and reshape retains its assignment', () => {
   let layout = createLayout(2, 1);
   const id = cells(layout)[1].id;
   layout = assignCell(layout, id, chosen(1));
   layout = addTab(layout, id, chosen(2));
   findCell(layout, id).children.shift();
   const repaired = normalizeLayout(freeze(layout));
-  assert.deepEqual(panelTabs(findCell(repaired, id)), [chosen(1), null]);
-  assert.equal(activeTab(findCell(repaired, id)), 1);
-  assert.equal(selection(findCell(repaired, id)), null);
+  assert.deepEqual(panelTabs(findCell(repaired, id)), [chosen(1)]);
+  assert.equal(activeTab(findCell(repaired, id)), 0);
+  assert.deepEqual(selection(findCell(repaired, id)), chosen(1));
   assert.deepEqual(normalizeLayout(repaired), repaired);
   const compact = reshape(freeze(repaired), 1, 1);
   assert.equal(cells(compact)[0].id, id);
-  assert.deepEqual(panelTabs(cells(compact)[0]), [chosen(1), null]);
+  assert.deepEqual(panelTabs(cells(compact)[0]), [chosen(1)]);
   assert.deepEqual(selection(cells(switchTab(compact, id, -1))[0]), chosen(1));
   const full = assignCell(repaired, cells(repaired)[0].id, chosen(3));
   assert.throws(() => reshape(full, 1, 1), /lose terminals/);
