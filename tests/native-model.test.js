@@ -28,7 +28,7 @@ function safety(layout) {
   for (const cell of cells(layout)) {
     assert.equal(cell.type, 'column');
     assert.ok(cell.id.startsWith('fv-cell-'));
-    assert.deepEqual(cell.children[1].size, { px: 36 });
+    assert.deepEqual(cell.children[1].size, { px: 28 });
     assert.equal(cell.children[1].content.mod, MOD);
     assert.equal(cell.children[1].content.props.cell, cell.id);
     assert.deepEqual(cell.children[0].content, selection(cell) ? { terminal: selection(cell).terminal } : { mod: MOD, props: { role: 'empty', cell: cell.id } });

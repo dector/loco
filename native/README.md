@@ -73,7 +73,7 @@ Native `pane.go:*` actions, including `herdr-app do pane.go ...` CLI calls, stil
 ## Controls
 
 - Directional shortcuts move between live, assigned cells using the board's split geometry, preferring cells aligned with the current one. Empty/offline cells are skipped; navigation does not wrap at the board edge.
-- Each panel has a footer below its content with a small, centered, bold, widely spaced name. The footer uses a subtle accent tint on hover. Hover over the footer to reveal Replace, split, and menu controls. Choose **Rename** in the menu to set a Focus View-only panel name; leave it blank to restore the default. Source tabs and terminals are never renamed.
+- Each panel has a footer below its content with a centered, bold 11px name and approximately 50% extra letter spacing. The footer is a compact 28px tall. The footer uses a subtle accent tint while active or hovered. Hover over the footer to reveal Replace, split, and menu controls. Choose **Rename** in the menu to set a Focus View-only panel name; leave it blank to restore the default. Source tabs and terminals are never renamed.
 - The focused terminal cell has a **2px accent border**, without a focus dot or an accented footer separator. Clicking the footer title focuses its terminal. The enclosing border updates on host-driven focus renders, writing the layout only when border colors change. No polling is used.
 - **+ Add** in an empty cell: searchable picker across all spaces, tabs, and connected machines.
 - **Replace**: switch that cell's terminal.

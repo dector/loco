@@ -33,7 +33,7 @@ export function newCell(value = null) {
     id, type: 'column', resizable: false, border: { width: 2, color: 'border' }, focus: { border: { width: 2, color: 'accent' } },
     children: [
       { id: `${id}-body`, type: 'block', content: chosen ? { terminal: chosen.terminal } : { mod: MOD, props: { role: 'empty', cell: id } } },
-      { id: `${id}-header`, type: 'block', size: { px: 36 }, content: { mod: MOD, props: { role: 'cell', cell: id, selection: chosen } } },
+      { id: `${id}-header`, type: 'block', size: { px: 28 }, content: { mod: MOD, props: { role: 'cell', cell: id, selection: chosen } } },
     ],
   };
 }
@@ -90,7 +90,7 @@ export function assertFocus(layout) {
       if (inCell || node.children?.length !== 2) fail('malformed cell');
       count++;
       const [body, header] = node.children;
-      if (header.type !== 'block' || header.size?.px !== 36 || header.content?.mod !== MOD || header.content?.props?.role !== 'cell' || header.content.props.cell !== node.id || !Object.hasOwn(header.content.props, 'selection')) fail('malformed cell header');
+      if (header.type !== 'block' || header.size?.px !== 28 || header.content?.mod !== MOD || header.content?.props?.role !== 'cell' || header.content.props.cell !== node.id || !Object.hasOwn(header.content.props, 'selection')) fail('malformed cell header');
       if (Object.hasOwn(header.content.props, 'name') && (typeof header.content.props.name !== 'string' || !header.content.props.name.trim() || header.content.props.name !== header.content.props.name.trim())) fail('invalid cell name');
       const value = normalizeSelection(header.content.props.selection);
       if (value) {
@@ -131,8 +131,9 @@ export function normalizeLayout(layout) {
     const legacy = cell.resizable === true || cell.resizable === undefined;
     if (legacy) {
       cell.resizable = false;
-      if (Number.isFinite(header.size?.px) && header.size.px > 0) header.size = { px: 36 };
+      if (Number.isFinite(header.size?.px) && header.size.px > 0) header.size = { px: 28 };
     }
+    if (header.size?.px === 36) header.size = { px: 28 };
     if (cell.children.length === 1) {
       normalizeSelection(header.content.props.selection);
       header.content.props.selection = null;

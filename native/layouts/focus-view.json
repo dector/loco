@@ -60,7 +60,7 @@
                   "id": "fv-cell-mxbv4710-0-header",
                   "type": "block",
                   "size": {
-                    "px": 36
+                    "px": 28
                   },
                   "content": {
                     "mod": "focus-view",
@@ -98,7 +98,7 @@
                   "id": "fv-cell-mxbv4710-1-header",
                   "type": "block",
                   "size": {
-                    "px": 36
+                    "px": 28
                   },
                   "content": {
                     "mod": "focus-view",
@@ -147,7 +147,7 @@
                   "id": "fv-cell-mxbv4710-2-header",
                   "type": "block",
                   "size": {
-                    "px": 36
+                    "px": 28
                   },
                   "content": {
                     "mod": "focus-view",
@@ -185,7 +185,7 @@
                   "id": "fv-cell-mxbv4710-3-header",
                   "type": "block",
                   "size": {
-                    "px": 36
+                    "px": 28
                   },
                   "content": {
                     "mod": "focus-view",

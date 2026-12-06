@@ -16,7 +16,7 @@ function element() {
     if (key === 'when') return (condition, callback) => condition ? callback(proxy) : proxy;
     if (key.startsWith('on_')) return (...args) => { target.events[key] = args.at(-1); return proxy; };
     if (key === '_node') return target;
-    if (key === 'bg' || key === 'text_color') return value => { target.styles[key] = value; return proxy; };
+    if (key === 'bg' || key === 'text_color' || key === 'font_weight') return value => { target.styles[key] = value; return proxy; };
     return () => proxy;
   }});
   return proxy;
@@ -147,7 +147,7 @@ test('cell footer has no focus dot and clicking its title focuses that terminal'
 test('panel footer hides controls until hovered and keeps the title visible', () => {
   const h = harness('cell', model.createLayout(1, 1, [select(1)]), { theme: { chrome: '#202020', accent: '#8040c0' } });
   assert.equal(h.view.render().styles.bg, '#202020');
-  assert.ok(byId(h.view.render(), 'focus-cell-title'));
+  assert.equal(byId(h.view.render(), 'focus-cell-title').styles.font_weight, 800);
   assert.equal(byId(h.view.render(), 'focus-cell-controls'), null);
   byId(h.view.render(), 'focus-cell-header').events.on_hover(true, h.cx);
   assert.ok(byId(h.view.render(), 'focus-cell-controls'));
@@ -155,6 +155,19 @@ test('panel footer hides controls until hovered and keeps the title visible', ()
   assert.ok(byId(h.view.render(), 'focus-cell-title'));
   byId(h.view.render(), 'focus-cell-header').events.on_hover(false, h.cx);
   assert.equal(byId(h.view.render(), 'focus-cell-controls'), null);
+});
+
+test('active panel keeps a muted footer tint without revealing hover controls', () => {
+  const h = harness('cell', model.createLayout(1, 1, [select(1)]), {
+    theme: { chrome: '#202020', accent: '#8040c0' }, focused: { terminal: 't1' },
+  });
+  assert.equal(h.view.render().styles.bg, '#28232d');
+  assert.equal(byId(h.view.render(), 'focus-cell-controls'), null);
+  byId(h.view.render(), 'focus-cell-header').events.on_hover(true, h.cx);
+  byId(h.view.render(), 'focus-cell-header').events.on_hover(false, h.cx);
+  assert.equal(h.view.render().styles.bg, '#28232d');
+  h.state.focused = { terminal: 't2' };
+  assert.equal(h.view.render().styles.bg, '#202020');
 });
 
 test('Rename opens a panel-only dialog and save/Enter update its displayed name', () => {
@@ -168,13 +181,13 @@ test('Rename opens a panel-only dialog and save/Enter update its displayed name'
   assert.deepEqual(h.state.calls.map(call => call.command), ['layout.set']);
   assert.equal(model.selection(model.cells(h.state.tree)[0]).terminal, 't1');
   h.state.props.role = 'cell';
-  assert.deepEqual(byId(h.view.render(), 'focus-cell-title')._node.children, [Array.from('Build agent').join('\u2003')]);
+  assert.deepEqual(byId(h.view.render(), 'focus-cell-title')._node.children, [Array.from('Build agent').join('\u2002')]);
   const reopened = harness('rename', h.state.tree);
   assert.equal(reopened.input.text, 'Build agent');
   reopened.input.text = '';
   reopened.input.handlers.submit({}, reopened.cx);
   reopened.state.props.role = 'cell';
-  assert.match(byId(reopened.view.render(), 'focus-cell-title')._node.children[0].replaceAll('\u2003', ''), /Project \/ Tab 1/);
+  assert.match(byId(reopened.view.render(), 'focus-cell-title')._node.children[0].replaceAll('\u2002', ''), /Project \/ Tab 1/);
   const canceled = harness('rename', h.state.tree);
   canceled.input.text = 'discard';
   canceled.click('focus-rename-cancel');
@@ -279,6 +292,14 @@ test('focus-driven renders update enclosing borders without polling or redundant
     assert.equal(h.state.calls.length, before + 1);
   }
   assert.ok(model.cells(h.state.tree).every(cell => cell.focus.border.color === 'accent'));
+});
+
+test('toolbar shrinks saved footers even when border colors already match', () => {
+  const tree = model.createLayout(1, 1, [select(1)]);
+  model.cells(tree)[0].children[1].size.px = 36;
+  const h = harness('toolbar', tree);
+  h.view.render();
+  assert.equal(model.cells(h.state.tree)[0].children[1].size.px, 28);
 });
 
 test('toolbar migrates saved top headers even when border colors already match', () => {

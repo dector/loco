@@ -51,6 +51,9 @@ def install(argv=None):
                                and child["content"].get("props", {}).get("role") == "cell"
                                and child["content"]["props"].get("cell") == node["id"]), None)
                 if header is not None:
+                    if header.get("size", {}).get("px") == 36:
+                        header["size"] = {"px": 28}
+                        changed = True
                     # Move the existing header, retaining names, assignments and
                     # sizes rather than rebuilding the saved cell.
                     if len(children) == 2 and children[0] is header:
