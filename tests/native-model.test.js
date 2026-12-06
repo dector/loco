@@ -26,9 +26,11 @@ function safety(layout) {
     assert.equal('tabId' in node, false);
   }
   for (const cell of cells(layout)) {
+    assert.deepEqual(cell.border, { width: 1, color: 'border' });
+    assert.deepEqual(cell.focus.border, { width: 1, color: 'muted' });
     assert.equal(cell.type, 'column');
     assert.ok(cell.id.startsWith('fv-cell-'));
-    assert.deepEqual(cell.children[1].size, { px: 28 });
+    assert.deepEqual(cell.children[1].size, { px: 22 });
     assert.equal(cell.children[1].content.mod, MOD);
     assert.equal(cell.children[1].content.props.cell, cell.id);
     assert.deepEqual(cell.children[0].content, selection(cell) ? { terminal: selection(cell).terminal } : { mod: MOD, props: { role: 'empty', cell: cell.id } });
@@ -36,10 +38,30 @@ function safety(layout) {
 }
 
 test('shipped layout normalizes to the native model and keeps toolbar/header dividers fixed', () => {
-  const layout = normalizeLayout(JSON.parse(readFileSync(new URL('../native/layouts/focus-view.json', import.meta.url), 'utf8')));
+  const shipped = JSON.parse(readFileSync(new URL('../native/layouts/focus-view.json', import.meta.url), 'utf8'));
+  safety(shipped);
+  const layout = normalizeLayout(shipped);
   safety(layout);
   assert.equal(layout.resizable, false);
   assert.ok(cells(layout).every(cell => cell.resizable === false));
+});
+
+test('legacy borders normalize to thin muted focus borders without changing saved cell data', () => {
+  for (const focus of [undefined, { border: { width: 2, color: 'accent' }, background: 'custom' }]) {
+    const source = createLayout(1, 1, [chosen(1)]);
+    const cell = cells(source)[0];
+    cell.border = { width: 2, color: 'border' };
+    if (focus) cell.focus = focus;
+    else delete cell.focus;
+    cell.size = { weight: 3 };
+    const expected = structuredClone(source);
+    cells(expected)[0].border = { width: 1, color: 'border' };
+    cells(expected)[0].focus = { ...focus, border: { width: 1, color: 'muted' } };
+    const normalized = normalizeLayout(freeze(source));
+    safety(normalized);
+    assert.deepEqual(normalized, expected);
+    assert.deepEqual(normalizeLayout(normalized), normalized);
+  }
 });
 
 test('native terminal-body removal is recovered without losing the cell, siblings, or saved sizes', () => {

@@ -51,8 +51,8 @@ def install(argv=None):
                                and child["content"].get("props", {}).get("role") == "cell"
                                and child["content"]["props"].get("cell") == node["id"]), None)
                 if header is not None:
-                    if header.get("size", {}).get("px") == 36:
-                        header["size"] = {"px": 28}
+                    if header.get("size", {}).get("px") in (28, 36):
+                        header["size"] = {"px": 22}
                         changed = True
                     # Move the existing header, retaining names, assignments and
                     # sizes rather than rebuilding the saved cell.
@@ -60,8 +60,8 @@ def install(argv=None):
                         children.reverse()
                         changed = True
                     focus = node.setdefault("focus", {})
-                    border = {"width": 2, "color": "accent"}
-                    idle_border = {"width": 2, "color": "border"}
+                    border = {"width": 1, "color": "muted"}
+                    idle_border = {"width": 1, "color": "border"}
                     if focus.get("border") != border or node.get("border") != idle_border:
                         focus["border"] = border
                         node["border"] = idle_border

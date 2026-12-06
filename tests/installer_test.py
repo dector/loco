@@ -145,7 +145,10 @@ class InstallerTests(unittest.TestCase):
         saved = json.loads(path.read_text())
         cell = saved["children"][1]["children"][0]["children"][0]
         cell.pop("focus")
-        cell["border"]["width"] = 1
+        cell["border"]["width"] = 2
+        legacy_cell = saved["children"][1]["children"][0]["children"][1]
+        legacy_cell["border"]["width"] = 2
+        legacy_cell["focus"] = {"border": {"width": 2, "color": "accent"}, "background": "custom"}
         cell["size"] = {"weight": 3}
         cell["children"][1]["content"]["props"]["selection"] = {"terminal": "t42"}
         original = json.dumps(saved)
@@ -154,14 +157,23 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         updated = json.loads(path.read_text())
         changed = updated["children"][1]["children"][0]["children"][0]
-        self.assertEqual(changed["focus"]["border"], {"width": 2, "color": "accent"})
+        self.assertEqual(changed["focus"]["border"], {"width": 1, "color": "muted"})
+        self.assertEqual(changed["border"], {"width": 1, "color": "border"})
         expected = json.loads(original)
         old = expected["children"][1]["children"][0]["children"][0]
         old["focus"] = changed["focus"]
-        old["border"]["width"] = 2
+        old["border"]["width"] = 1
+        legacy = expected["children"][1]["children"][0]["children"][1]
+        legacy["border"]["width"] = 1
+        legacy["focus"]["border"] = {"width": 1, "color": "muted"}
         self.assertEqual(updated, expected)
         backups = list((self.home / "focus-view-backups").glob("*/focus-view.json"))
         self.assertEqual(backups[0].read_text(), original)
+        installed = path.read_text()
+        result = self.run_install("--skip-check", "--update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(path.read_text(), installed)
+        self.assertEqual(list((self.home / "focus-view-backups").glob("*/focus-view.json")), backups)
 
     def test_update_moves_legacy_headers_without_losing_saved_cell_data(self):
         self.assertEqual(self.run_install("--skip-check").returncode, 0)

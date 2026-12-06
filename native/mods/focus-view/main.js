@@ -76,7 +76,8 @@ export default class FocusView extends View {
   picker(cell) { openOverlay({ mod: MOD, props: { role: "picker", cell }, width: 1100, height: 660 }); }
   button(id, label, action, enabled = true, accent = false) {
     const t = this.colors();
-    return div().id(id).px(9).py(5).rounded(5).flex_none().text_size(12)
+    const compact = ["focus-replace", "focus-split-x", "focus-split-y", "focus-cell-menu"].includes(id);
+    return div().id(id).px(compact ? 6 : 9).py(compact ? 1 : 5).rounded(5).flex_none().text_size(compact ? 11 : 12)
       .text_color(enabled ? (accent ? t.accent_foreground : t.foreground) : t.dim)
       .bg(accent && enabled ? t.accent : t.surface)
       .when(enabled, node => node.cursor_pointer().hover(style => style.bg(accent ? t.accent : t.hover))
@@ -152,11 +153,11 @@ export default class FocusView extends View {
     const original = layout();
     if (original?.id !== ROOT) return;
     const terminal = focused()?.terminal;
-    const color = cell => terminal && selection(cell)?.terminal === terminal ? "accent" : "border";
-    if (!cells(original).some(cell => cell.border?.color !== color(cell) || cell.children?.[0]?.content?.props?.role === "cell" || cell.children?.some(child => child.content?.props?.role === "cell" && child.size?.px === 36))) return;
+    const color = cell => terminal && selection(cell)?.terminal === terminal ? "muted" : "border";
+    if (!cells(original).some(cell => cell.border?.color !== color(cell) || cell.border?.width !== 1 || cell.focus?.border?.color !== "muted" || cell.focus?.border?.width !== 1 || cell.children?.[0]?.content?.props?.role === "cell" || cell.children?.some(child => child.content?.props?.role === "cell" && [28, 36].includes(child.size?.px)))) return;
     this.attempt(() => {
       const next = normalizeLayout(original);
-      for (const cell of cells(next)) cell.border = { width: 2, color: color(cell) };
+      for (const cell of cells(next)) cell.border = { width: 1, color: color(cell) };
       run("layout.set", { layout: next });
     });
   }
@@ -188,22 +189,20 @@ export default class FocusView extends View {
     const sourceSpace = selected && spaces().find(space => space.tabs.some(tab => tab.id === tabId));
     const sourceTab = sourceSpace?.tabs.find(tab => tab.id === tabId);
     const header = cell?.children.find(child => child.content?.props?.role === "cell");
-    const title = header?.content.props.name || (selected ? `${sourceSpace?.name ?? selected.spaceName} / ${sourceTab?.name ?? selected.tabName} · ${selected.terminal}${live ? "" : " · unavailable"}` : "Empty cell");
+    const sourceTitle = selected ? `${sourceSpace?.name ?? selected.spaceName} / ${sourceTab?.name ?? selected.tabName} · ${selected.terminal}${live ? "" : " · unavailable"}` : "Empty cell";
+    const title = header?.content.props.name || sourceTitle;
     const active = Boolean(selected && focused()?.terminal === selected.terminal);
-    // A small accent blend marks hover/focus without a bright highlight.
-    const rgb = color => /^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(color ?? "")
-      ? [1, 3, 5].map(at => parseInt(color.slice(at, at + 2), 16)) : null;
-    const base = rgb(t.chrome); const accent = rgb(t.accent);
-    const hover = base && accent ? `#${base.map((value, i) => Math.round(value * 0.92 + accent[i] * 0.08).toString(16).padStart(2, "0")).join("")}` : t.hover;
-    const background = active || this.headerHovered ? hover : t.chrome;
+    const background = t.background;
     // Native text has no letter-spacing API; an en space adds ~50% tracking.
     const spacedTitle = Array.from(title).join("\u2002");
     return v_flex().id("focus-cell-header").size_full().min_w(0).bg(background).px(6).justify_center()
       .on_hover((hovered, cx) => { this.headerHovered = hovered; cx.notify(); })
       .on_mouse_down("left", () => { if (selected) run("pane.focus", { terminal: selected.terminal }); })
       .child(h_flex().relative().items_center().justify_center().min_w(0).w_full().h_full()
-        .child(div().id("focus-cell-title").flex_1().min_w(0).px(6).truncate().text_center().font_weight(800).text_size(11).text_color(selected ? t.foreground : t.dim).child(spacedTitle))
-        .when(Boolean(this.headerHovered), node => node.child(h_flex().id("focus-cell-controls").absolute().right(0).items_center().gap(4).bg(background)
+        .child(div().id("focus-cell-title").flex_1().min_w(0).px(6).truncate()
+          .when(!this.headerHovered, node => node.text_center().font_weight(800))
+          .text_size(11).text_color(t.foreground).opacity(active ? 0.8 : 0.55).child(this.headerHovered ? sourceTitle : spacedTitle))
+        .when(Boolean(this.headerHovered), node => node.child(h_flex().id("focus-cell-controls").flex_none().items_center().gap(4).bg(background)
           .child(this.button("focus-replace", selected ? "Replace" : "+ Add", () => this.picker(p.cell)))
           .child(this.button("focus-split-x", "↔", (_event, cx) => this.change(tree => splitCell(tree, p.cell, "right"), cx), count < MAX_CELLS))
           .child(this.button("focus-split-y", "↕", (_event, cx) => this.change(tree => splitCell(tree, p.cell, "down"), cx), count < MAX_CELLS))

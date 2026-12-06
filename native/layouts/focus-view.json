@@ -37,11 +37,11 @@
           "children": [
             {
               "id": "fv-cell-mxbv4710-0",
-              "focus": { "border": { "width": 2, "color": "accent" } },
+              "focus": { "border": { "width": 1, "color": "muted" } },
               "type": "column",
               "resizable": false,
               "border": {
-                "width": 2,
+                "width": 1,
                 "color": "border"
               },
               "children": [
@@ -60,7 +60,7 @@
                   "id": "fv-cell-mxbv4710-0-header",
                   "type": "block",
                   "size": {
-                    "px": 28
+                    "px": 22
                   },
                   "content": {
                     "mod": "focus-view",
@@ -75,11 +75,11 @@
             },
             {
               "id": "fv-cell-mxbv4710-1",
-              "focus": { "border": { "width": 2, "color": "accent" } },
+              "focus": { "border": { "width": 1, "color": "muted" } },
               "type": "column",
               "resizable": false,
               "border": {
-                "width": 2,
+                "width": 1,
                 "color": "border"
               },
               "children": [
@@ -98,7 +98,7 @@
                   "id": "fv-cell-mxbv4710-1-header",
                   "type": "block",
                   "size": {
-                    "px": 28
+                    "px": 22
                   },
                   "content": {
                     "mod": "focus-view",
@@ -124,11 +124,11 @@
           "children": [
             {
               "id": "fv-cell-mxbv4710-2",
-              "focus": { "border": { "width": 2, "color": "accent" } },
+              "focus": { "border": { "width": 1, "color": "muted" } },
               "type": "column",
               "resizable": false,
               "border": {
-                "width": 2,
+                "width": 1,
                 "color": "border"
               },
               "children": [
@@ -147,7 +147,7 @@
                   "id": "fv-cell-mxbv4710-2-header",
                   "type": "block",
                   "size": {
-                    "px": 28
+                    "px": 22
                   },
                   "content": {
                     "mod": "focus-view",
@@ -162,11 +162,11 @@
             },
             {
               "id": "fv-cell-mxbv4710-3",
-              "focus": { "border": { "width": 2, "color": "accent" } },
+              "focus": { "border": { "width": 1, "color": "muted" } },
               "type": "column",
               "resizable": false,
               "border": {
-                "width": 2,
+                "width": 1,
                 "color": "border"
               },
               "children": [
@@ -185,7 +185,7 @@
                   "id": "fv-cell-mxbv4710-3-header",
                   "type": "block",
                   "size": {
-                    "px": 28
+                    "px": 22
                   },
                   "content": {
                     "mod": "focus-view",

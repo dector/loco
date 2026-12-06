@@ -16,7 +16,7 @@ function element() {
     if (key === 'when') return (condition, callback) => condition ? callback(proxy) : proxy;
     if (key.startsWith('on_')) return (...args) => { target.events[key] = args.at(-1); return proxy; };
     if (key === '_node') return target;
-    if (key === 'bg' || key === 'text_color' || key === 'font_weight') return value => { target.styles[key] = value; return proxy; };
+    if (key === 'bg' || key === 'text_color' || key === 'font_weight' || key === 'opacity') return value => { target.styles[key] = value; return proxy; };
     return () => proxy;
   }});
   return proxy;
@@ -90,11 +90,11 @@ test('native theme colors stay live, including light themes and accent contrast'
 test('cells declare a native focus border and upgrade saved layouts', () => {
   const tree = model.createLayout();
   for (const cell of model.cells(tree)) {
-    assert.deepEqual(cell.focus, { border: { width: 2, color: 'accent' } });
+    assert.deepEqual(cell.focus, { border: { width: 1, color: 'muted' } });
     delete cell.focus;
   }
   const upgraded = model.normalizeLayout(tree);
-  assert.ok(model.cells(upgraded).every(cell => cell.focus.border.color === 'accent'));
+  assert.ok(model.cells(upgraded).every(cell => cell.focus.border.color === 'muted' && cell.focus.border.width === 1));
   assert.ok(model.cells(tree).every(cell => !cell.focus));
 });
 test('picker sorts by recent use, then creation time, without losing search', () => {
@@ -145,29 +145,51 @@ test('cell footer has no focus dot and clicking its title focuses that terminal'
 });
 
 test('panel footer hides controls until hovered and keeps the title visible', () => {
-  const h = harness('cell', model.createLayout(1, 1, [select(1)]), { theme: { chrome: '#202020', accent: '#8040c0' } });
+  const h = harness('cell', model.createLayout(1, 1, [select(1)]), { theme: { background: '#202020', chrome: '#303030', accent: '#8040c0' } });
   assert.equal(h.view.render().styles.bg, '#202020');
   assert.equal(byId(h.view.render(), 'focus-cell-title').styles.font_weight, 800);
   assert.equal(byId(h.view.render(), 'focus-cell-controls'), null);
   byId(h.view.render(), 'focus-cell-header').events.on_hover(true, h.cx);
   assert.ok(byId(h.view.render(), 'focus-cell-controls'));
-  assert.equal(h.view.render().styles.bg, '#28232d');
-  assert.ok(byId(h.view.render(), 'focus-cell-title'));
+  assert.equal(h.view.render().styles.bg, '#202020');
+  assert.equal(byId(h.view.render(), 'focus-cell-title').styles.opacity, 0.55);
   byId(h.view.render(), 'focus-cell-header').events.on_hover(false, h.cx);
   assert.equal(byId(h.view.render(), 'focus-cell-controls'), null);
 });
 
-test('active panel keeps a muted footer tint without revealing hover controls', () => {
+test('hover replaces custom title with live Herdr source path and restores it on leave', () => {
+  const tree = model.createLayout(1, 1, [select(1)]);
+  const named = model.renameCell(tree, model.cells(tree)[0].id, 'My agent');
+  const h = harness('cell', named);
+  const title = () => byId(h.view.render(), 'focus-cell-title')._node.children[0];
+  assert.equal(title(), Array.from('My agent').join('\u2002'));
+  byId(h.view.render(), 'focus-cell-header').events.on_hover(true, h.cx);
+  assert.equal(title(), 'Project / Tab 1 · t1');
+  h.state.spaces[0].name = 'Renamed project';
+  h.state.spaces[0].tabs[0].name = 'Real tab name';
+  assert.equal(title(), 'Renamed project / Real tab name · t1');
+  assert.ok(byId(h.view.render(), 'focus-cell-controls'));
+  byId(h.view.render(), 'focus-cell-header').events.on_hover(false, h.cx);
+  assert.equal(title(), Array.from('My agent').join('\u2002'));
+});
+
+test('active panel changes title opacity without changing footer background', () => {
   const h = harness('cell', model.createLayout(1, 1, [select(1)]), {
-    theme: { chrome: '#202020', accent: '#8040c0' }, focused: { terminal: 't1' },
+    theme: { background: '#202020', chrome: '#303030', foreground: '#eeeeee' }, focused: { terminal: 't1' },
   });
-  assert.equal(h.view.render().styles.bg, '#28232d');
+  assert.equal(h.view.render().styles.bg, '#202020');
+  assert.equal(byId(h.view.render(), 'focus-cell-title').styles.opacity, 0.8);
+  assert.equal(byId(h.view.render(), 'focus-cell-title').styles.text_color, '#eeeeee');
   assert.equal(byId(h.view.render(), 'focus-cell-controls'), null);
   byId(h.view.render(), 'focus-cell-header').events.on_hover(true, h.cx);
   byId(h.view.render(), 'focus-cell-header').events.on_hover(false, h.cx);
-  assert.equal(h.view.render().styles.bg, '#28232d');
+  assert.equal(h.view.render().styles.bg, '#202020');
+  assert.equal(byId(h.view.render(), 'focus-cell-title').styles.opacity, 0.8);
   h.state.focused = { terminal: 't2' };
   assert.equal(h.view.render().styles.bg, '#202020');
+  assert.equal(byId(h.view.render(), 'focus-cell-title').styles.opacity, 0.55);
+  h.state.theme.background = '#ffffff';
+  assert.equal(h.view.render().styles.bg, '#ffffff');
 });
 
 test('Rename opens a panel-only dialog and save/Enter update its displayed name', () => {
@@ -286,12 +308,23 @@ test('focus-driven renders update enclosing borders without polling or redundant
     const before = h.state.calls.length;
     h.view.render();
     assert.deepEqual(model.cells(h.state.tree).map(cell => cell.border.color),
-      ['t1', 't2'].map(value => value === terminal ? 'accent' : 'border'));
+      ['t1', 't2'].map(value => value === terminal ? 'muted' : 'border'));
     assert.equal(h.state.calls.length, before + 1);
     h.view.render();
     assert.equal(h.state.calls.length, before + 1);
   }
-  assert.ok(model.cells(h.state.tree).every(cell => cell.focus.border.color === 'accent'));
+  assert.ok(model.cells(h.state.tree).every(cell => cell.focus.border.color === 'muted' && cell.focus.border.width === 1));
+});
+
+test('toolbar upgrades flashy saved focus borders even while no panel is focused', () => {
+  const tree = model.createLayout(1, 1, [select(1)]);
+  const cell = model.cells(tree)[0];
+  cell.border = { width: 2, color: 'border' };
+  cell.focus.border = { width: 2, color: 'accent' };
+  const h = harness('toolbar', tree);
+  h.view.render();
+  assert.deepEqual(model.cells(h.state.tree)[0].border, { width: 1, color: 'border' });
+  assert.deepEqual(model.cells(h.state.tree)[0].focus.border, { width: 1, color: 'muted' });
 });
 
 test('toolbar shrinks saved footers even when border colors already match', () => {
@@ -299,7 +332,7 @@ test('toolbar shrinks saved footers even when border colors already match', () =
   model.cells(tree)[0].children[1].size.px = 36;
   const h = harness('toolbar', tree);
   h.view.render();
-  assert.equal(model.cells(h.state.tree)[0].children[1].size.px, 28);
+  assert.equal(model.cells(h.state.tree)[0].children[1].size.px, 22);
 });
 
 test('toolbar migrates saved top headers even when border colors already match', () => {
