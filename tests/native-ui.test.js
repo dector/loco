@@ -75,20 +75,46 @@ test('action dialog uses jk navigation and slash-activated search', () => {
   const key = value => h.view.renderActions().events.on_key_down({ key: value }, h.cx);
   assert.equal(h.view.searching, false);
   key('j'); key('j'); key('k');
-  assert.equal(h.view.at, 1);
+  assert.equal(h.view.at, 0);
   key('/');
   assert.equal(h.view.searching, true);
   key('j');
-  assert.equal(h.view.at, 1, 'jk must remain text while searching');
-  h.input.text = 'NOP 3';
+  assert.equal(h.view.at, 0, 'jk must remain text while searching');
+  h.input.text = 'ex';
   h.input.handlers.change({}, h.cx);
-  assert.deepEqual(h.view.actionEntries(), ['NOP 3']);
+  assert.deepEqual(h.view.actionEntries(), ['Exit']);
   key('escape');
   assert.equal(h.view.searching, false);
   assert.equal(h.state.handleFocused, true);
   key('enter');
   assert.deepEqual(h.state.closed, ['dialog']);
-  assert.deepEqual(h.state.calls, [], 'NOP must not execute a command');
+  assert.deepEqual(h.state.calls.at(-1), { command: 'layout.switch', args: { name: 'main' } });
+});
+
+test('Exit is last and leaves Focus View via click or search submit', () => {
+  for (const method of ['click', 'submit']) {
+    const h = harness('actions');
+    h.state.shared.set('focus-view.return-layout', 'terminals');
+    assert.deepEqual(h.view.actionEntries(), ['Exit']);
+    assert.equal(h.view.actionEntries().at(-1), 'Exit');
+    if (method === 'click') h.click('focus-action-0');
+    else h.input.handlers.submit({}, h.cx);
+    assert.deepEqual(h.state.closed, ['dialog']);
+    assert.deepEqual(h.state.calls.at(-1), { command: 'layout.switch', args: { name: 'terminals' } });
+  }
+});
+
+test('Ctrl+Q exits from the action menu, including while searching', () => {
+  for (const searching of [false, true]) {
+    const h = harness('actions');
+    h.view.searching = searching;
+    h.state.shared.set('focus-view.return-layout', 'terminals');
+    h.view.renderActions().events.on_key_down({ key: 'q', modifiers: { control: false } }, h.cx);
+    assert.deepEqual(h.state.calls, []);
+    h.view.renderActions().events.on_key_down({ key: 'q', modifiers: { control: true } }, h.cx);
+    assert.deepEqual(h.state.closed, ['dialog']);
+    assert.deepEqual(h.state.calls.at(-1), { command: 'layout.switch', args: { name: 'terminals' } });
+  }
 });
 
 test('action dialog handles empty results and closes on escape', () => {

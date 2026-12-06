@@ -72,7 +72,7 @@ Each panel can hold multiple terminal tabs. Use the panel menu’s **Add tab** t
 
 ### Directional navigation shortcuts
 
-**Action dialog:** `Ctrl+Alt+,` opens a minimal Focus View action list with `NOP 1`–`NOP 8` placeholders. Use `j`/`k` to navigate and Enter to select (no operation). Press `/` to activate search; Escape returns to navigation, then closes the dialog. Rerun the installer to add the shortcut.
+**Action dialog:** `Ctrl+Alt+,` opens a minimal Focus View action list. Use `j`/`k` to navigate and Enter to select. `Exit` is always last and leaves Focus View. `Ctrl+Q` also exits, only while this menu is open (including during search). Press `/` to activate search; Escape returns to navigation, then closes the dialog. Rerun the installer to add the shortcut.
 
 The installer also maps your existing `pane.go:left`, `pane.go:right`, `pane.go:up`, and `pane.go:down` shortcuts to `focus-view.go:left`, `focus-view.go:right`, `focus-view.go:up`, and `focus-view.go:down` in `layout:focus-view`. This lets those shortcuts navigate the board's cells, including empty cells. Empty cells receive keyboard focus and the same active highlight; input no longer goes to the previously focused terminal. Click an empty cell's body or footer to focus it, or use the directional shortcuts to move into and out of it. Offline terminal assignments are still skipped. It uses your actual key chords, not hard-coded defaults. Global bindings and other contexts remain unchanged; existing Focus View native navigation bindings are migrated, while custom/non-navigation overrides are preserved.
 

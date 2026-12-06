@@ -66,7 +66,7 @@ export default class FocusView extends View {
       this.input.on("change", (_event, cx) => {
         this.filter = this.input.value(); this.at = 0; cx.notify();
       });
-      this.input.on("submit", () => { if (this.actionEntries().length) this.close(); });
+      this.input.on("submit", () => this.chooseAction(this.actionEntries()[this.at]));
       cx.timer.after(0, () => this.handle.focus());
     }
     if (this.options().role === "rename") {
@@ -599,8 +599,11 @@ export default class FocusView extends View {
         .child(this.button("focus-page-next", "Next", (_event, cx) => { this.page++; this.at = this.page * PAGE_SIZE; cx.notify(); }, this.page < pages - 1)));
   }
   actionEntries() {
-    return Array.from({ length: 8 }, (_, index) => `NOP ${index + 1}`)
-      .filter(label => label.toLowerCase().includes(this.filter.toLowerCase()));
+    // Keep Exit last as more actions are added.
+    return ["Exit"].filter(label => label.toLowerCase().includes(this.filter.toLowerCase()));
+  }
+  chooseAction(label) {
+    if (label === "Exit") this.leave();
   }
   renderActions() {
     const t = this.colors();
@@ -610,7 +613,9 @@ export default class FocusView extends View {
       .bg(t.popover).text_color(t.foreground).text_size(12)
       .on_key_down((event, cx) => {
         const key = event.key;
-        if (key === "escape") {
+        if (key === "q" && event.modifiers?.control) {
+          this.leave();
+        } else if (key === "escape") {
           if (this.searching) { this.searching = false; this.handle.focus(); cx.notify(); }
           else this.close();
         } else if (!this.searching && key === "/") {
@@ -619,7 +624,7 @@ export default class FocusView extends View {
           this.at = Math.max(0, Math.min(entries.length - 1, this.at + (key === "down" || key === "j" ? 1 : -1)));
           cx.notify();
         } else if (!this.searching && key === "enter") {
-          if (entries.length) this.close(); // Placeholder actions intentionally do nothing.
+          this.chooseAction(entries[this.at]);
         } else return;
         cx.stop_propagation();
       })
@@ -627,7 +632,10 @@ export default class FocusView extends View {
         .child(Input.new(this.input).size_full().text_size(12).text_color(t.foreground))))
       .children(entries.map((label, index) => div().id(`focus-action-${index}`).px(8).py(6).rounded(4)
         .bg(index === this.at ? t.selected : t.popover).cursor_pointer()
-        .on_click(() => this.close()).child(label)))
+        .on_click(() => this.chooseAction(label))
+        .child(h_flex().items_center()
+          .child(div().flex_1().child(label))
+          .child(div().text_color(t.muted).child(label === "Exit" ? "Ctrl+Q" : "")))))
       .when(!entries.length, node => node.child(div().px(8).py(6).text_color(t.muted).child("No matching actions")))
       .child(div().px(8).py(6).text_size(10).text_color(t.dim)
         .child(this.searching ? "Type to filter · Esc navigation" : "j/k navigate · / search · Enter select · Esc close"));
