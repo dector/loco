@@ -221,18 +221,21 @@ test('duplicate terminal guard covers create, assign and malformed layouts', () 
 });
 
 test('splits preserve stable IDs, reading order, source and dragged sizing', () => {
-  for (const direction of ['right', 'down']) {
+  for (const direction of ['left', 'right', 'up', 'down']) {
     const source = createLayout(2, 1, [chosen(1), chosen(2)]);
     const first = cells(source)[0];
     first.size = { weight: 3 }; first.min = 70; first.max = 900;
     const before = JSON.stringify(source);
     const result = splitCell(freeze(source), first.id, direction);
     assert.equal(JSON.stringify(source), before);
-    assert.deepEqual(cells(result).map(c => selection(c)?.terminal || null), [chosen(1).terminal, null, chosen(2).terminal]);
+    const beforeCell = direction === 'left' || direction === 'up';
+    assert.deepEqual(cells(result).map(c => selection(c)?.terminal || null),
+      beforeCell ? [null, chosen(1).terminal, chosen(2).terminal] : [chosen(1).terminal, null, chosen(2).terminal]);
     assert.deepEqual(findCell(result, first.id).size, { weight: 1 });
     assert.equal(findCell(result, first.id).min, undefined);
     assert.equal(findCell(result, first.id).max, undefined);
-    const wrapper = nodes(result).find(n => n.children?.[0]?.id === first.id);
+    const wrapper = nodes(result).find(n => n.children?.some(child => child.id === first.id));
+    assert.equal(wrapper.type, direction === 'left' || direction === 'right' ? 'row' : 'column');
     assert.deepEqual(wrapper.size, { weight: 3 });
     assert.equal(wrapper.min, 70);
     safety(result);

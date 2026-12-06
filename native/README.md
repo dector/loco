@@ -88,7 +88,7 @@ Native `pane.go:*` actions, including `herdr-app do pane.go ...` CLI calls, stil
 - The focused terminal cell has a **1px muted border**, without a focus dot or an accented footer separator. Clicking the footer title focuses its terminal. The enclosing border updates on host-driven focus renders, writing the layout only when border colors change. No polling is used.
 - **+ Add** in an empty cell: searchable picker across all spaces, tabs, and connected machines.
 - **Replace**: switch that cell's terminal.
-- **↔ / ↕**: split side by side / top and bottom; subdivisions can themselves split.
+- **Split icons**: split left, right, up, or down using Lucide `columns-2-plus-left`, `columns-2-plus-right`, `rows-2-plus-top`, and `rows-2-plus-bottom`. The new empty panel appears in the chosen direction; subdivisions can themselves split. All four actions are also in the panel menu. Hover for labels. Icons and their license are bundled locally.
 - **…**: explicit split actions, clear the terminal while keeping its cell, or remove the cell and collapse its parent subdivision.
 - Drag native dividers to resize containers and subdivisions. Herdr saves their sizes.
 - The top navigation panel stays hidden until you move the cursor to the board’s top edge (a 4px reveal strip). It slides down over the board without moving or resizing terminals, stays open while hovered, and slides back up when the cursor leaves. Keyboard shortcuts work while it is hidden.

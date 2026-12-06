@@ -70,6 +70,31 @@ function harness(role, tree = model.createLayout(), overrides = {}) {
   return { state, view, cx, input, click };
 }
 
+test('split controls use local Lucide icons with directional labels and actions', () => {
+  const h = harness('cell', model.createLayout(1, 1));
+  h.view.headerHovered = true;
+  for (const [id, icon, label] of [
+    ['focus-split-left', 'columns-2-plus-left', 'Split left'],
+    ['focus-split-x', 'columns-2-plus-right', 'Split right'],
+    ['focus-split-up', 'rows-2-plus-top', 'Split up'],
+    ['focus-split-y', 'rows-2-plus-bottom', 'Split down'],
+  ]) {
+    const button = byId(h.view.renderCell(), id);
+    assert.equal(button._node.children[0]._node.asset, `mods/focus-view/icons/${icon}.svg`);
+    assert.equal(button.styles.tooltip, label);
+    h.click(id);
+  }
+  assert.equal(model.cells(h.state.tree).length, 5);
+});
+
+test('panel menu offers all four split directions', () => {
+  for (const id of ['left', 'x', 'up', 'y']) {
+    const h = harness('cell-menu', model.createLayout(1, 1));
+    h.click(`focus-menu-${id}`);
+    assert.equal(model.cells(h.state.tree).length, 2);
+  }
+});
+
 test('panel footer uses native animated status and updates with the active terminal', () => {
   const tree = model.createLayout(1, 1, [select(1)]);
   const h = harness('cell', tree, { agents: [{ address: 't1', status: 'working' }] });

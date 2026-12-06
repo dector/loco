@@ -13,6 +13,12 @@ const EMPTY_KEY = "focus-view.empty-focus";
 const TAB_FOCUS_KEY = "focus-view.tab-focus";
 const ZOOM_KEY = "focus-view.panel-zoom";
 const ATTENTION_KEY = "focus-view.attention-served";
+const SPLITS = [
+  { id: "left", direction: "left", icon: "columns-2-plus-left", label: "Split left" },
+  { id: "x", direction: "right", icon: "columns-2-plus-right", label: "Split right" },
+  { id: "up", direction: "up", icon: "rows-2-plus-top", label: "Split up" },
+  { id: "y", direction: "down", icon: "rows-2-plus-bottom", label: "Split down" },
+];
 
 export default class FocusView extends View {
   options() { return props() ?? {}; }
@@ -121,7 +127,7 @@ export default class FocusView extends View {
   picker(cell) { openOverlay({ mod: MOD, props: { role: "picker", cell }, width: 1100, height: 660 }); }
   button(id, label, action, enabled = true, accent = false) {
     const t = this.colors();
-    const compact = ["focus-replace", "focus-split-x", "focus-split-y", "focus-cell-menu"].includes(id);
+    const compact = id.startsWith("focus-split-") || ["focus-replace", "focus-cell-menu"].includes(id);
     return div().id(id).px(compact ? 6 : 9).py(compact ? 1 : 5).rounded(5).flex_none().text_size(compact ? 11 : 12)
       .text_color(enabled ? (accent ? t.accent_foreground : t.foreground) : t.dim)
       .bg(accent && enabled ? t.accent : t.surface)
@@ -478,9 +484,11 @@ export default class FocusView extends View {
         .when(indicatorWidth > 0 && side === "left", node => node.child(indicators)));
     const controls = h_flex().id("focus-cell-controls").flex_none().items_center().gap(4).bg(background)
       .child(this.button("focus-replace", selected ? "Replace" : "+ Add", () => this.picker(p.cell)))
-      .child(this.button("focus-split-x", "↔", (_event, cx) => this.change(tree => splitCell(tree, p.cell, "right"), cx), count < MAX_CELLS))
-      .child(this.button("focus-split-y", "↕", (_event, cx) => this.change(tree => splitCell(tree, p.cell, "down"), cx), count < MAX_CELLS))
-      .child(this.button("focus-cell-menu", "…", () => openOverlay({ mod: MOD, props: { role: "cell-menu", cell: p.cell }, width: 490, height: 470 })));
+      .children(SPLITS.map(({ id, direction, icon, label }) =>
+        this.button(`focus-split-${id}`, svg(`mods/focus-view/icons/${icon}.svg`).size(14)
+          .text_color(count < MAX_CELLS ? t.foreground : t.dim),
+          (_event, cx) => this.change(tree => splitCell(tree, p.cell, direction), cx), count < MAX_CELLS).tooltip(label)))
+      .child(this.button("focus-cell-menu", "…", () => openOverlay({ mod: MOD, props: { role: "cell-menu", cell: p.cell }, width: 490, height: 550 })));
     // Equal-width side lanes keep status centered, independent of title length.
     const lane = (position, hasTitle) => h_flex().id(`focus-footer-${position}`).flex_1().min_w(0).overflow_hidden().items_center()
       .when(position === "right", node => node.justify_end())
@@ -525,8 +533,8 @@ export default class FocusView extends View {
         const terminal = selection(findCell(this.current(), id))?.terminal;
         if (terminal) run("pane.focus", { terminal });
       }))
-      .child(this.button("focus-menu-x", "Split side by side", (_event, cx) => choose(tree => splitCell(tree, id, "right"), cx)))
-      .child(this.button("focus-menu-y", "Split top and bottom", (_event, cx) => choose(tree => splitCell(tree, id, "down"), cx)))
+      .children(SPLITS.map(split => this.button(`focus-menu-${split.id}`, split.label,
+        (_event, cx) => choose(tree => splitCell(tree, id, split.direction), cx), cells(this.current()).length < MAX_CELLS)))
       .child(this.button("focus-clear", "Clear terminal · keep cell", (_event, cx) => choose(tree => assignCell(tree, id, null), cx)))
       .child(this.button("focus-remove", "Remove cell · collapse subdivision", (_event, cx) => choose(tree => removeCell(tree, id), cx)))
       .child(this.errorLine());

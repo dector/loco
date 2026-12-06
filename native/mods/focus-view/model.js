@@ -328,15 +328,16 @@ export function renameCell(layout, id, name) {
 }
 export function splitCell(layout, id, direction) {
   const result = editable(layout, id);
-  const type = ({ right: 'row', down: 'column', x: 'row', y: 'column', horizontal: 'row', vertical: 'column' })[direction];
-  if (!type) throw new Error('Split direction must be right or down');
+  const type = ({ left: 'row', right: 'row', up: 'column', down: 'column', x: 'row', y: 'column', horizontal: 'row', vertical: 'column' })[direction];
+  if (!type) throw new Error('Split direction must be left, right, up or down');
   if (cells(result).length >= MAX_CELLS) throw new Error(`Focus view supports at most ${MAX_CELLS} cells`);
   const cell = findCell(result, id);
-  const wrapper = transferSize(cell, group(type, [cell, newCell()]));
+  const added = newCell();
+  const wrapper = transferSize(cell, group(type, direction === 'left' || direction === 'up' ? [added, cell] : [cell, added]));
   // The old outer size belongs to the wrapper. Child sizes now describe a new
   // axis and must not inherit fixed pixels or constraints from that old slot.
   neutralSize(cell);
-  neutralSize(wrapper.children[1]);
+  neutralSize(added);
   replace(result.children[1], id, wrapper);
   return finish(result);
 }
