@@ -100,7 +100,14 @@ def install(argv=None):
             zoom_action = "focus-view.toggle-zoom"
             if zoom_chord in context and context[zoom_chord] != zoom_action:
                 parser.error(f"{zoom_chord} already has a Focus View binding; keys.json was left untouched")
-            tab_bindings = {"alt-[": "focus-view.tab-prev", "alt-]": "focus-view.tab-next"}
+            # Retire only our old bindings; preserve user-owned bracket shortcuts.
+            for key, binding in {"alt-[": "focus-view.tab-prev", "alt-]": "focus-view.tab-next"}.items():
+                if context.get(key) == binding:
+                    del context[key]
+            tab_bindings = {
+                "alt-,": "focus-view.tab-prev", "alt-.": "focus-view.tab-next",
+                "ctrl-alt-.": "focus-view.toggle-overview",
+            }
             for key, binding in tab_bindings.items():
                 if key in context and context[key] != binding:
                     parser.error(f"{key} already has a Focus View binding; keys.json was left untouched")

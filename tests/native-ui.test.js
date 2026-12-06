@@ -16,7 +16,7 @@ function element() {
     if (key === 'when') return (condition, callback) => condition ? callback(proxy) : proxy;
     if (key.startsWith('on_')) return (...args) => { target.events[key] = args.at(-1); return proxy; };
     if (key === '_node') return target;
-    if (key === 'bg' || key === 'text_color' || key === 'font_weight' || key === 'opacity' || key === 'text_size') return value => { target.styles[key] = value; return proxy; };
+    if (['w', 'ml', 'flex_none', 'justify_center', 'absolute', 'right'].includes(key) || key === 'bg' || key === 'text_color' || key === 'font_weight' || key === 'opacity' || key === 'text_size') return value => { target.styles[key] = value; return proxy; };
     return () => proxy;
   }});
   return proxy;
@@ -85,6 +85,27 @@ test('single-tab panels have no indicators; small dots follow panel focus colors
   assert.equal(dot.styles.opacity, 1);
 });
 
+test('dots follow the title with equal balancing space to keep the title centered', () => {
+  let tree = model.createLayout(1, 1, [select(1)]);
+  const id = model.cells(tree)[0].id;
+  tree = model.addTab(tree, id, select(2));
+  const h = harness('cell', tree);
+  let header = h.view.renderCell();
+  const cluster = byId(header, 'focus-cell-title-cluster');
+  assert.deepEqual(cluster._node.children.map(child => child._node.id), [
+    'focus-tab-balance', 'focus-cell-title', 'focus-tab-indicators',
+  ]);
+  const dots = byId(header, 'focus-tab-indicators');
+  assert.equal(byId(header, 'focus-tab-balance').styles.w, dots.styles.w + dots.styles.ml);
+  assert.equal(dots.styles.absolute, undefined);
+  assert.ok('justify_center' in byId(header, 'focus-cell-title-wrap').styles);
+  h.view.headerHovered = true;
+  header = h.view.renderCell();
+  assert.equal(byId(header, 'focus-tab-balance'), null);
+  assert.ok(byId(header, 'focus-tab-indicators'));
+  assert.ok(byId(header, 'focus-cell-controls'));
+});
+
 test('panel dots switch only that panel and focus the selected session', () => {
   let tree = model.createLayout(1, 1, [select(1)]);
   const id = model.cells(tree)[0].id;
@@ -118,6 +139,50 @@ test('tab commands wrap, handle empty tabs, and ignore hidden windows and zoom',
   h.state.shared.set('focus-view.panel-zoom', { overlay: 'zoom' });
   h.view.cycleTab(1);
   assert.deepEqual(h.state.calls, []);
+});
+
+test('overview lays out all tabs in pairs without changing the saved board', async () => {
+  for (const count of [2, 3, 4, 5, 6]) {
+    let tree = model.createLayout(1, 1, [select(1)]);
+    const id = model.cells(tree)[0].id;
+    for (let i = 2; i <= count; i++) tree = model.addTab(tree, id, select(i));
+    const h = harness('toolbar', tree, { focused: { terminal: `t${count}` } });
+    const before = structuredClone(tree);
+    h.state.tasks[0]();
+    h.state.commandWaiters.shift()('toggle-overview');
+    await Promise.resolve();
+    const spec = h.state.overlays.at(-1);
+    assert.equal(spec.modal, true);
+    const rows = spec.layout.children.slice(0, -1);
+    assert.equal(rows.length, Math.ceil(count / 2));
+    assert.ok(rows.every(row => row.type === 'row' && row.size.weight === 1));
+    assert.deepEqual(rows.map(row => row.children.length), Array.from({ length: Math.ceil(count / 2) }, (_, i) => Math.min(2, count - i * 2)));
+    assert.deepEqual(rows.flatMap(row => row.children.map(child => child.content.terminal)), Array.from({ length: count }, (_, i) => `t${i + 1}`));
+    h.view.cycleTab(1);
+    h.view.navigate('left');
+    assert.deepEqual(h.state.calls, []);
+    h.view.toggleOverview();
+    assert.equal(h.state.closed.at(-1), 'overlay-1');
+    assert.equal(h.state.shared.get('focus-view.panel-zoom'), null);
+    assert.equal(h.state.tree, tree);
+    assert.deepEqual(h.state.tree, before);
+  }
+});
+
+test('overview supports empty tabs and footer restoration', () => {
+  let tree = model.createLayout(1, 1, [select(1)]);
+  const id = model.cells(tree)[0].id;
+  tree = model.addTab(tree, id);
+  const h = harness('toolbar', tree);
+  h.state.shared.set('focus-view.active-cell', id);
+  h.view.toggleOverview();
+  assert.equal(h.state.overlays[0].layout.children[0].children[1].content.props.role, 'overview-empty');
+  h.view.renderToolbar();
+  assert.equal(h.state.closed.length, 0);
+  const footer = harness('zoom-footer', tree, { shared: h.state.shared,
+    props: { role: 'zoom-footer', mode: 'overview', overlay: 'overlay-1' } });
+  footer.click('focus-zoom-restore');
+  assert.deepEqual(footer.state.closed, ['overlay-1']);
 });
 
 test('picker rejects sessions held in inactive tabs', () => {

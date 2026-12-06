@@ -43,6 +43,7 @@ export default class FocusView extends View {
           if (shared("layout") !== MOD) continue;
           if (command === "leave") this.leave();
           else if (command === "toggle-zoom") this.toggleZoom();
+          else if (command === "toggle-overview") this.toggleOverview();
           else if (command === "tab-next" || command === "tab-prev") this.cycleTab(command === "tab-next" ? 1 : -1);
           else if (command.startsWith("go:")) this.navigate(command.slice(3));
         }
@@ -184,6 +185,36 @@ export default class FocusView extends View {
       run("pane.focus", { terminal: saved.terminal });
     }
   }
+  toggleOverview() {
+    if (checking() || shared("layout") !== MOD || !appWindow()?.visible) return;
+    this.attempt(() => {
+      const saved = shared(ZOOM_KEY);
+      if (saved?.mode === "overview") { this.restoreZoom(); return; }
+      const terminal = saved?.terminal || focused()?.terminal;
+      const cell = cells(this.current()).find(cell => terminal && selection(cell)?.terminal === terminal)
+        ?? findCell(this.current(), shared("focus-view.active-cell"));
+      if (!cell) return;
+      const tabs = panelTabs(cell);
+      if (tabs.length < 2) return;
+      this.restoreZoom();
+      const rows = [];
+      for (let i = 0; i < tabs.length; i += 2) {
+        rows.push({ id: `fv-overview-row-${i}`, type: "row", resizable: false,
+          size: { weight: 1 }, children: tabs.slice(i, i + 2).map((tab, offset) => ({
+            id: `fv-overview-tab-${i + offset}`, type: "block", size: { weight: 1 },
+            content: tab?.terminal ? { terminal: tab.terminal } : { mod: MOD, props: { role: "overview-empty" } },
+          })) });
+      }
+      // Like zoom, this is a disposable second view, never a layout.set.
+      const overlay = openOverlay({ kind: "dialog", modal: true, frame: "none", width: 1, height: 1,
+        layout: { id: "fv-overview", type: "column", resizable: false, children: [
+          ...rows,
+          { id: "fv-overview-footer", type: "block", size: { px: 28 }, content: { mod: MOD,
+            props: { role: "zoom-footer", terminal, mode: "overview", title: "Tab overview" } } },
+        ] } });
+      setShared(ZOOM_KEY, { overlay, terminal, mode: "overview" });
+    });
+  }
   toggleZoom() {
     if (checking() || shared("layout") !== MOD || !appWindow()?.visible) return;
     this.attempt(() => {
@@ -216,7 +247,7 @@ export default class FocusView extends View {
     return h_flex().id("focus-zoom-footer").size_full().min_w(0).items_center().gap(10).px(8)
       .bg(this.colors().background).text_color(this.colors().foreground).text_size(11)
       .child(div().flex_1().truncate().child(this.options().title || this.options().terminal || "Panel"))
-      .child(this.button("focus-zoom-restore", "Restore · Ctrl+Alt+F", (_event, cx) =>
+      .child(this.button("focus-zoom-restore", this.options().mode === "overview" ? "Restore · Ctrl+Alt+." : "Restore · Ctrl+Alt+F", (_event, cx) =>
         this.attempt(() => this.restoreZoom(this.options().overlay), cx)));
   }
   leave() {
@@ -268,7 +299,7 @@ export default class FocusView extends View {
   }
   renderToolbar() {
     const zoom = shared(ZOOM_KEY);
-    if (!checking() && zoom?.overlay && !terminals().some(item => item.address === zoom.terminal && item.state === "live")) {
+    if (!checking() && zoom?.overlay && zoom.mode !== "overview" && !terminals().some(item => item.address === zoom.terminal && item.state === "live")) {
       this.restoreZoom();
     }
     this.syncFocusBorder();
@@ -312,6 +343,8 @@ export default class FocusView extends View {
     const background = t.background;
     // Native text has no letter-spacing API; an en space adds ~50% tracking.
     const spacedTitle = Array.from(title).join("\u2002");
+    const tabs = cell ? panelTabs(cell) : [];
+    const indicatorWidth = tabs.length > 1 ? tabs.length * 7 + (tabs.length - 1) * 4 : 0;
     return v_flex().id("focus-cell-header").size_full().min_w(0).bg(background).px(6).justify_center()
       .on_hover((hovered, cx) => { this.headerHovered = hovered; cx.notify(); })
       .on_mouse_down("left", () => {
@@ -321,16 +354,20 @@ export default class FocusView extends View {
       .child(h_flex().relative().items_center().justify_center().min_w(0).w_full().h_full()
         .child(h_flex().id("focus-cell-title-wrap").flex_1().min_w(0).px(6)
           .when(!this.headerHovered, node => node.justify_center())
-          .child(div().id("focus-cell-title").min_w(0).px(6).py(1).rounded(3).bg("#80808026").truncate()
-            .when(!this.headerHovered, node => node.text_center().font_weight(800))
-            .text_size(11).text_color(active ? ACTIVE_BORDER.color : t.foreground).opacity(active ? 1 : 0.55).child(this.headerHovered ? sourceTitle : spacedTitle)))
-        .when(Boolean(cell) && panelTabs(cell).length > 1, node => node.child(h_flex().id("focus-tab-indicators").absolute().right(0).h_full().items_center().gap(4).bg(background)
-          .children(panelTabs(cell).map((_tab, index) => div().id(`focus-tab-${index}`).text_size(7)
-            .text_color(active ? ACTIVE_BORDER.color : t.foreground).opacity(active ? 1 : 0.55)
-            .cursor_pointer().on_mouse_down("left", (_event, cx) => cx.stop_propagation())
-            .on_click(() => this.cycleTab(index - activeTab(cell), p.cell))
-            .child(index === activeTab(cell) ? "●" : "○")))))
-        .when(Boolean(this.headerHovered), node => node.child(h_flex().id("focus-cell-controls").flex_none().items_center().gap(4).bg(background).pr(cell && panelTabs(cell).length > 1 ? panelTabs(cell).length * 11 + 6 : 0)
+          .child(h_flex().id("focus-cell-title-cluster").min_w(0).items_center()
+            // Balance the dots plus their gap, not the combined title/dot group.
+            .when(indicatorWidth > 0 && !this.headerHovered, node => node.child(
+              div().id("focus-tab-balance").w(indicatorWidth + 6).flex_none()))
+            .child(div().id("focus-cell-title").min_w(0).px(6).py(1).rounded(3).bg("#80808026").truncate()
+              .when(!this.headerHovered, node => node.text_center().font_weight(800))
+              .text_size(11).text_color(active ? ACTIVE_BORDER.color : t.foreground).opacity(active ? 1 : 0.55).child(this.headerHovered ? sourceTitle : spacedTitle))
+            .when(indicatorWidth > 0, node => node.child(h_flex().id("focus-tab-indicators").flex_none().w(indicatorWidth).ml(6).items_center().gap(4)
+              .children(tabs.map((_tab, index) => div().id(`focus-tab-${index}`).w(7).flex_none().text_center().text_size(7)
+                .text_color(active ? ACTIVE_BORDER.color : t.foreground).opacity(active ? 1 : 0.55)
+                .cursor_pointer().on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+                .on_click(() => this.cycleTab(index - activeTab(cell), p.cell))
+                .child(index === activeTab(cell) ? "●" : "○")))))))
+        .when(Boolean(this.headerHovered), node => node.child(h_flex().id("focus-cell-controls").flex_none().items_center().gap(4).bg(background)
           .child(this.button("focus-replace", selected ? "Replace" : "+ Add", () => this.picker(p.cell)))
           .child(this.button("focus-split-x", "↔", (_event, cx) => this.change(tree => splitCell(tree, p.cell, "right"), cx), count < MAX_CELLS))
           .child(this.button("focus-split-y", "↕", (_event, cx) => this.change(tree => splitCell(tree, p.cell, "down"), cx), count < MAX_CELLS))
@@ -509,6 +546,7 @@ export default class FocusView extends View {
       case "toolbar": return this.renderToolbar();
       case "toolbar-panel": return this.renderToolbarPanel();
       case "zoom-footer": return this.renderZoomFooter();
+      case "overview-empty": return div().size_full().bg(this.colors().background).child("Empty tab");
       case "cell": return this.renderCell();
       case "empty": return this.renderEmpty();
       case "picker": return this.renderPicker();
