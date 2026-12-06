@@ -1,7 +1,7 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { theme, props, layout, layouts, spaces, panes, terminals, run, shared, setShared, openOverlay, closeOverlay, checking, focused, terminalRows, nextCommand, window as appWindow } from "herdr";
-import { MOD, MAX_CELLS, normalizeLayout, cells, findCell, selection, splitCell, removeCell, assignCell, reshape, addCell, catalog, directionalTerminal } from "./model.js";
+import { MOD, ROOT, MAX_CELLS, normalizeLayout, cells, findCell, selection, splitCell, removeCell, assignCell, reshape, addCell, catalog, directionalTerminal } from "./model.js";
 
 // Native GPUI only. Cells attach existing terminal sessions; no sessions are spawned,
 // moved, killed, or relabelled by this mod.
@@ -140,7 +140,21 @@ export default class FocusView extends View {
     const history = Array.isArray(recent) ? recent.filter(value => typeof value === "string") : [];
     if (history[0] !== terminal) setShared(RECENT_KEY, [terminal, ...history.filter(value => value !== terminal)].slice(0, 128));
   }
+  syncFocusBorder() {
+    if (checking() || shared("layout") !== MOD || !appWindow()?.visible) return;
+    const original = layout();
+    if (original?.id !== ROOT) return;
+    const terminal = focused()?.terminal;
+    const color = cell => terminal && selection(cell)?.terminal === terminal ? "accent" : "border";
+    if (!cells(original).some(cell => cell.border?.color !== color(cell))) return;
+    this.attempt(() => {
+      const next = normalizeLayout(original);
+      for (const cell of cells(next)) cell.border = { width: 2, color: color(cell) };
+      run("layout.set", { layout: next });
+    });
+  }
   renderToolbar() {
+    this.syncFocusBorder();
     this.saveFocus();
     this.remember(focused()?.terminal);
     const t = this.colors();

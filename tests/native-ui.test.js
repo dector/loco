@@ -201,14 +201,19 @@ test('stale dialogs and non-focus layouts cannot be edited', () => {
   h.view.change(model.addCell, h.cx);
   assert.match(h.view.error, /Invalid focus layout/); assert.equal(h.state.calls.length, 0);
 });
-test('focus changes use native styling without polling or layout writes', () => {
+test('focus-driven renders update enclosing borders without polling or redundant writes', () => {
   const h = harness('toolbar', model.createLayout(2, 1, [select(1), select(2)]));
   assert.equal(h.state.timers.length, 0);
   for (const terminal of ['t1', 't2', null]) {
     h.state.focused = terminal ? { terminal } : null;
+    const before = h.state.calls.length;
     h.view.render();
+    assert.deepEqual(model.cells(h.state.tree).map(cell => cell.border.color),
+      ['t1', 't2'].map(value => value === terminal ? 'accent' : 'border'));
+    assert.equal(h.state.calls.length, before + 1);
+    h.view.render();
+    assert.equal(h.state.calls.length, before + 1);
   }
-  assert.equal(h.state.calls.length, 0);
   assert.ok(model.cells(h.state.tree).every(cell => cell.focus.border.color === 'accent'));
 });
 
@@ -242,7 +247,7 @@ test('leaving and reopening restores the selected panel, not the host default', 
   returned.view.render();
   assert.equal(returned.state.shared.get('focus-view.active-terminal'), 't2');
   returned.state.deferred.shift()();
-  assert.deepEqual(returned.state.calls, [{ command: 'pane.focus', args: { terminal: 't2' } }]);
+  assert.deepEqual(returned.state.calls.filter(call => call.command === 'pane.focus'), [{ command: 'pane.focus', args: { terminal: 't2' } }]);
 });
 test('focus restoration ignores deleted or unavailable terminals and runs only inside Focus View', () => {
   const tree = model.createLayout(1, 1, [select(1)]);
