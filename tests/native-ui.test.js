@@ -16,7 +16,7 @@ function element() {
     if (key === 'when') return (condition, callback) => condition ? callback(proxy) : proxy;
     if (key.startsWith('on_')) return (...args) => { target.events[key] = args.at(-1); return proxy; };
     if (key === '_node') return target;
-    if (['w', 'ml', 'flex_none', 'justify_center', 'absolute', 'right'].includes(key) || key === 'bg' || key === 'text_color' || key === 'font_weight' || key === 'opacity' || key === 'text_size') return value => { target.styles[key] = value; return proxy; };
+    if (['w', 'ml', 'flex_none', 'justify_center', 'absolute', 'right'].includes(key) || key === 'bg' || key === 'text_color' || key === 'font_weight' || key === 'opacity' || key === 'text_size' || key === 'spin' || key === 'tooltip') return value => { target.styles[key] = value; return proxy; };
     return () => proxy;
   }});
   return proxy;
@@ -39,7 +39,7 @@ function harness(role, tree = model.createLayout(), overrides = {}) {
   Object.assign(state, overrides);
   const input = { handlers: {}, text: '', on(name, callback) { this.handlers[name] = callback; }, value() { return this.text; }, focus() {} };
   const imports = {
-    View: class {}, div: element, h_flex: element, v_flex: element,
+    View: class {}, div: element, svg: path => { const el = element(); el._node.asset = path; return el; }, h_flex: element, v_flex: element,
     Input: { new: element }, InputState: { new: options => { input.text = options?.value ?? ''; return input; } },
     nextCommand: () => new Promise(resolve => state.commandWaiters.push(resolve)),
     theme: () => state.theme ?? {}, props: () => state.props, layout: () => state.tree,
@@ -69,6 +69,39 @@ function harness(role, tree = model.createLayout(), overrides = {}) {
   };
   return { state, view, cx, input, click };
 }
+
+test('panel footer uses native animated status and updates with the active terminal', () => {
+  const tree = model.createLayout(1, 1, [select(1)]);
+  const h = harness('cell', tree, { agents: [{ address: 't1', status: 'working' }] });
+  let footer = h.view.renderCell();
+  const spinner = byId(footer, 'focus-status-spinner');
+  assert.equal(spinner._node.asset, 'mods/workspace-chrome/spinner.svg');
+  assert.equal(spinner.styles.spin, 900);
+  assert.equal(byId(footer, 'focus-panel-status').styles.tooltip, 'Working');
+  for (const [status, label] of [['blocked', 'Needs you'], ['done', 'Done'], ['idle', 'Idle']]) {
+    h.state.agents[0].status = status;
+    footer = h.view.renderCell();
+    assert.equal(byId(footer, 'focus-panel-status').styles.tooltip, label);
+    assert.equal(byId(footer, 'focus-status-spinner'), null);
+  }
+  h.state.agents[0].status = 'working';
+  h.state.tree = model.addTab(h.state.tree, model.cells(tree)[0].id, select(2));
+  assert.equal(byId(h.view.renderCell(), 'focus-panel-status'), null, 'background tab status is not the active terminal status');
+  h.state.agents.push({ address: 't2', status: 'blocked' });
+  assert.equal(byId(h.view.renderCell(), 'focus-panel-status').styles.tooltip, 'Needs you');
+  h.state.terminals[1].state = 'offline';
+  assert.equal(byId(h.view.renderCell(), 'focus-panel-status'), null, 'offline status must not linger');
+  assert.equal(byId(harness('cell').view.renderCell(), 'focus-panel-status'), null, 'empty panels have no status');
+});
+
+test('fullscreen footer shows terminal status but overview has no misleading single-terminal status', () => {
+  const h = harness('zoom-footer', model.createLayout(), {
+    props: { role: 'zoom-footer', terminal: 't1' }, agents: [{ address: 't1', status: 'working' }],
+  });
+  assert.ok(byId(h.view.renderZoomFooter(), 'focus-status-spinner'));
+  h.state.props.mode = 'overview';
+  assert.equal(byId(h.view.renderZoomFooter(), 'focus-panel-status'), null);
+});
 
 test('action dialog uses jk navigation and slash-activated search', () => {
   const h = harness('actions');

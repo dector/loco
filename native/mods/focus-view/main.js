@@ -1,4 +1,4 @@
-import { View, div } from "gpui-kit";
+import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { theme, props, layout, layouts, spaces, panes, terminals, agents, run, shared, setShared, openOverlay, closeOverlay, checking, focused, terminalRows, nextCommand, window as appWindow } from "herdr";
 import { MOD, ROOT, MAX_CELLS, PANEL_RADIUS, ACTIVE_BORDER, normalizeLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, catalog, directionalCell, restorePanelVisibility, panelTabs, activeTab, addTab, switchTab, removeTab, attentionQueue } from "./model.js";
@@ -336,6 +336,23 @@ export default class FocusView extends View {
       setShared(ACTIVE_KEY, terminal);
     });
   }
+  terminalStatus(terminal) {
+    if (!terminal || !terminals().some(item => item.address === terminal && item.state === "live")) return null;
+    return agents().find(agent => agent.address === terminal)?.status ?? null;
+  }
+  statusMark(status) {
+    const t = this.colors();
+    const label = { working: "Working", blocked: "Needs you", done: "Done", idle: "Idle" }[status];
+    const mark = h_flex().id("focus-panel-status").flex_none().items_center().justify_center().tooltip(label);
+    // Use the host's own asset and native animation, just like its pane/tab chrome.
+    if (status === "working") return mark.child(svg("mods/workspace-chrome/spinner.svg")
+      .id("focus-status-spinner").size(12).flex_none().text_color(t.working).spin(900));
+    if (status === "blocked") return mark.h(18).px(6).rounded(5).bg(t.blocked + "26")
+      .text_size(10.5).font_semibold().text_color(t.blocked).child("Needs you");
+    return mark.child(div().size(6).rounded_full()
+      .when(status === "done", node => node.bg(t.done))
+      .when(status === "idle", node => node.border(1.5).border_color(t.idle ?? t.dim)));
+  }
   renderZoomFooter() {
     // Dialogs outlive layout switches. This copy lives inside the dialog, so
     // it can react and close even after the board's toolbar is unmounted.
@@ -343,8 +360,10 @@ export default class FocusView extends View {
       this.attempt(() => this.restoreZoom(this.options().overlay));
       return div().size_full();
     }
+    const status = this.options().mode === "overview" ? null : this.terminalStatus(this.options().terminal);
     return h_flex().id("focus-zoom-footer").size_full().min_w(0).items_center().gap(10).px(8)
       .bg(this.colors().background).text_color(this.colors().foreground).text_size(11)
+      .when(Boolean(status), node => node.child(this.statusMark(status)))
       .child(div().flex_1().truncate().child(this.options().title || this.options().terminal || "Panel"))
       .child(this.button("focus-zoom-restore", this.options().mode === "overview" ? "Restore · Ctrl+Alt+." : "Restore · Ctrl+Alt+F", (_event, cx) =>
         this.attempt(() => this.restoreZoom(this.options().overlay), cx)));
@@ -439,6 +458,7 @@ export default class FocusView extends View {
     const sourceTitle = selected ? `${sourceSpace?.name ?? selected.spaceName} / ${sourceTab?.name ?? selected.tabName} · ${selected.terminal}${live ? "" : " · unavailable"}` : "Empty cell";
     const title = header?.content.props.name || sourceTitle;
     const active = cell && this.activeCell()?.id === cell.id;
+    const status = this.terminalStatus(selected?.terminal);
     const background = t.background;
     // Native text has no letter-spacing API; an en space adds ~50% tracking.
     const spacedTitle = Array.from(title).join("\u2002");
@@ -454,6 +474,7 @@ export default class FocusView extends View {
             // Balance the dots plus their gap, not the combined title/dot group.
             .when(indicatorWidth > 0 && !this.headerHovered, node => node.child(
               div().id("focus-tab-balance").w(indicatorWidth + 6).flex_none()))
+            .when(Boolean(status), node => node.child(this.statusMark(status).mr(6)))
             .child(div().id("focus-cell-title").min_w(0).px(6).py(1).rounded(3).bg("#80808026").truncate()
               .when(!this.headerHovered, node => node.text_center().font_weight(800))
               .text_size(11).text_color(active ? ACTIVE_BORDER.color : t.foreground).opacity(active ? 1 : 0.55).child(this.headerHovered ? sourceTitle : spacedTitle))

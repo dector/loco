@@ -15,14 +15,14 @@ root = Path(__file__).resolve().parent.parent
 binary = os.environ.get("HERDR_APP_BIN") or shutil.which("herdr-app")
 if not binary:
     raise SystemExit("Set HERDR_APP_BIN or put herdr-app on PATH.")
-roles = ["launch", "toolbar", "toolbar-panel", "cell", "empty", "picker", "picker-empty", "actions", "grid", "cell-menu", "rename", "cell-hover", "zoom-footer"]
+roles = ["launch", "toolbar", "toolbar-panel", "cell", "empty", "picker", "picker-empty", "actions", "grid", "cell-menu", "rename", "cell-hover", "zoom-footer", "status-working", "status-blocked", "status-done", "status-idle"]
 with tempfile.TemporaryDirectory(prefix="herdr-focus-roles-") as temporary:
     for role in roles:
         folder = Path(temporary) / role
         folder.mkdir()
         for name in ("main.js", "model.js", "mod.json"):
             shutil.copyfile(root / "native/mods/focus-view" / name, folder / ("view.js" if name == "main.js" else name))
-        options = {"role": "picker" if role == "picker-empty" else "cell" if role == "cell-hover" else role}
+        options = {"role": "picker" if role == "picker-empty" else "cell" if role == "cell-hover" or role.startswith("status-") else role}
         fixture = '''
 import FocusView from "./view.js";
 import { createLayout, cells, selection, addTab } from "./model.js";
@@ -37,6 +37,7 @@ export default class CheckedFocusView extends FocusView {
   }
   options() { return {...OPTIONS, cell: this.fixture ? cells(this.fixture)[0].id : "missing"}; }
   current() { return this.fixture; }
+  terminalStatus(terminal) { return STATUS ?? super.terminalStatus(terminal); }
   entries() { return ENTRIES; }
   previewLines() { return this.options().role === "picker" && this.entries().length ? ["$ agent --resume", "Working on workspace navigation…", "", "  tests: passing"] : null; }
 }
@@ -46,7 +47,7 @@ export default class CheckedFocusView extends FocusView {
             {"space": {"name": "Other project", "machine": None}, "tab": {"name": "Mod only"}, "choice": None},
             {"space": {"name": "Offline", "machine": "server"}, "tab": {"name": "Stopped"}, "choice": {"terminal": "server/t8", "title": "Offline terminal", "unavailable": True}},
         ]
-        fixture = fixture.replace("OPTIONS", json.dumps(options)).replace("ENTRIES", json.dumps(entries)).replace("HOVERED", "true" if role == "cell-hover" else "false")
+        fixture = fixture.replace("STATUS", json.dumps(role.removeprefix("status-") if role.startswith("status-") else None)).replace("OPTIONS", json.dumps(options)).replace("ENTRIES", json.dumps(entries)).replace("HOVERED", "true" if role == "cell-hover" else "false")
         (folder / "main.js").write_text(fixture)
         result = subprocess.run([binary, "check", str(folder)], env={**os.environ, "HERDR_APP_HOME": str(Path(temporary) / "isolated-home")})
         if result.returncode:
