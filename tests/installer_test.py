@@ -157,15 +157,15 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         updated = json.loads(path.read_text())
         changed = updated["children"][1]["children"][0]["children"][0]
-        self.assertEqual(changed["focus"]["border"], {"width": 1, "color": "muted"})
-        self.assertEqual(changed["border"], {"width": 1, "color": "border"})
+        self.assertEqual(changed["focus"]["border"], {"width": 2, "color": "#a68b55"})
+        self.assertEqual(changed["border"], {"width": 2, "color": "border"})
         expected = json.loads(original)
         old = expected["children"][1]["children"][0]["children"][0]
         old["focus"] = changed["focus"]
-        old["border"]["width"] = 1
+        old["border"]["width"] = 2
         legacy = expected["children"][1]["children"][0]["children"][1]
-        legacy["border"]["width"] = 1
-        legacy["focus"]["border"] = {"width": 1, "color": "muted"}
+        legacy["border"]["width"] = 2
+        legacy["focus"]["border"] = {"width": 2, "color": "#a68b55"}
         self.assertEqual(updated, expected)
         backups = list((self.home / "focus-view-backups").glob("*/focus-view.json"))
         self.assertEqual(backups[0].read_text(), original)

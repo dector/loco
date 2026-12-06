@@ -26,8 +26,8 @@ function safety(layout) {
     assert.equal('tabId' in node, false);
   }
   for (const cell of cells(layout)) {
-    assert.deepEqual(cell.border, { width: 1, color: 'border' });
-    assert.deepEqual(cell.focus.border, { width: 1, color: 'muted' });
+    assert.deepEqual(cell.border, { width: 2, color: 'border' });
+    assert.deepEqual(cell.focus.border, { width: 2, color: '#a68b55' });
     assert.equal(cell.type, 'column');
     assert.ok(cell.id.startsWith('fv-cell-'));
     assert.deepEqual(cell.children[1].size, { px: 22 });
@@ -46,7 +46,7 @@ test('shipped layout normalizes to the native model and keeps toolbar/header div
   assert.ok(cells(layout).every(cell => cell.resizable === false));
 });
 
-test('legacy borders normalize to thin muted focus borders without changing saved cell data', () => {
+test('legacy borders normalize to muted gold focus borders without changing saved cell data', () => {
   for (const focus of [undefined, { border: { width: 2, color: 'accent' }, background: 'custom' }]) {
     const source = createLayout(1, 1, [chosen(1)]);
     const cell = cells(source)[0];
@@ -55,8 +55,8 @@ test('legacy borders normalize to thin muted focus borders without changing save
     else delete cell.focus;
     cell.size = { weight: 3 };
     const expected = structuredClone(source);
-    cells(expected)[0].border = { width: 1, color: 'border' };
-    cells(expected)[0].focus = { ...focus, border: { width: 1, color: 'muted' } };
+    cells(expected)[0].border = { width: 2, color: 'border' };
+    cells(expected)[0].focus = { ...focus, border: { width: 2, color: '#a68b55' } };
     const normalized = normalizeLayout(freeze(source));
     safety(normalized);
     assert.deepEqual(normalized, expected);

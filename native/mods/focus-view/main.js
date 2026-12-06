@@ -1,7 +1,7 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { theme, props, layout, layouts, spaces, panes, terminals, run, shared, setShared, openOverlay, closeOverlay, checking, focused, terminalRows, nextCommand, window as appWindow } from "herdr";
-import { MOD, ROOT, MAX_CELLS, normalizeLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, catalog, directionalTerminal } from "./model.js";
+import { MOD, ROOT, MAX_CELLS, PANEL_RADIUS, ACTIVE_BORDER, normalizeLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, catalog, directionalTerminal } from "./model.js";
 
 // Native GPUI only. Cells attach existing terminal sessions; no sessions are spawned,
 // moved, killed, or relabelled by this mod.
@@ -153,11 +153,11 @@ export default class FocusView extends View {
     const original = layout();
     if (original?.id !== ROOT) return;
     const terminal = focused()?.terminal;
-    const color = cell => terminal && selection(cell)?.terminal === terminal ? "muted" : "border";
-    if (!cells(original).some(cell => cell.border?.color !== color(cell) || cell.border?.width !== 1 || cell.focus?.border?.color !== "muted" || cell.focus?.border?.width !== 1 || cell.children?.[0]?.content?.props?.role === "cell" || cell.children?.some(child => child.content?.props?.role === "cell" && [28, 36].includes(child.size?.px)))) return;
+    const border = cell => terminal && selection(cell)?.terminal === terminal ? ACTIVE_BORDER : { width: ACTIVE_BORDER.width, color: "border" };
+    if (!cells(original).some(cell => cell.radius !== PANEL_RADIUS || cell.border?.color !== border(cell).color || cell.border?.width !== border(cell).width || cell.focus?.border?.color !== ACTIVE_BORDER.color || cell.focus?.border?.width !== ACTIVE_BORDER.width || cell.children?.[0]?.content?.props?.role === "cell" || cell.children?.some(child => child.content?.props?.role === "cell" && [28, 36].includes(child.size?.px)))) return;
     this.attempt(() => {
       const next = normalizeLayout(original);
-      for (const cell of cells(next)) cell.border = { width: 1, color: color(cell) };
+      for (const cell of cells(next)) cell.border = { ...border(cell) };
       run("layout.set", { layout: next });
     });
   }

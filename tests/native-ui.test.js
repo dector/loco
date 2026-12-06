@@ -90,11 +90,11 @@ test('native theme colors stay live, including light themes and accent contrast'
 test('cells declare a native focus border and upgrade saved layouts', () => {
   const tree = model.createLayout();
   for (const cell of model.cells(tree)) {
-    assert.deepEqual(cell.focus, { border: { width: 1, color: 'muted' } });
+    assert.deepEqual(cell.focus, { border: { width: 2, color: '#a68b55' } });
     delete cell.focus;
   }
   const upgraded = model.normalizeLayout(tree);
-  assert.ok(model.cells(upgraded).every(cell => cell.focus.border.color === 'muted' && cell.focus.border.width === 1));
+  assert.ok(model.cells(upgraded).every(cell => cell.focus.border.color === '#a68b55' && cell.focus.border.width === 2));
   assert.ok(model.cells(tree).every(cell => !cell.focus));
 });
 test('picker sorts by recent use, then creation time, without losing search', () => {
@@ -307,24 +307,24 @@ test('focus-driven renders update enclosing borders without polling or redundant
     h.state.focused = terminal ? { terminal } : null;
     const before = h.state.calls.length;
     h.view.render();
-    assert.deepEqual(model.cells(h.state.tree).map(cell => cell.border.color),
-      ['t1', 't2'].map(value => value === terminal ? 'muted' : 'border'));
+    assert.deepEqual(model.cells(h.state.tree).map(cell => cell.border),
+      ['t1', 't2'].map(value => value === terminal ? { width: 2, color: '#a68b55' } : { width: 2, color: 'border' }));
     assert.equal(h.state.calls.length, before + 1);
     h.view.render();
     assert.equal(h.state.calls.length, before + 1);
   }
-  assert.ok(model.cells(h.state.tree).every(cell => cell.focus.border.color === 'muted' && cell.focus.border.width === 1));
+  assert.ok(model.cells(h.state.tree).every(cell => cell.focus.border.color === '#a68b55' && cell.focus.border.width === 2));
 });
 
 test('toolbar upgrades flashy saved focus borders even while no panel is focused', () => {
   const tree = model.createLayout(1, 1, [select(1)]);
   const cell = model.cells(tree)[0];
-  cell.border = { width: 2, color: 'border' };
+  cell.border = { width: 1, color: 'border' };
   cell.focus.border = { width: 2, color: 'accent' };
   const h = harness('toolbar', tree);
   h.view.render();
-  assert.deepEqual(model.cells(h.state.tree)[0].border, { width: 1, color: 'border' });
-  assert.deepEqual(model.cells(h.state.tree)[0].focus.border, { width: 1, color: 'muted' });
+  assert.deepEqual(model.cells(h.state.tree)[0].border, { width: 2, color: 'border' });
+  assert.deepEqual(model.cells(h.state.tree)[0].focus.border, { width: 2, color: '#a68b55' });
 });
 
 test('toolbar shrinks saved footers even when border colors already match', () => {

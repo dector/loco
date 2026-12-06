@@ -51,6 +51,9 @@ def install(argv=None):
                                and child["content"].get("props", {}).get("role") == "cell"
                                and child["content"]["props"].get("cell") == node["id"]), None)
                 if header is not None:
+                    if node.get("radius") != 4:
+                        node["radius"] = 4
+                        changed = True
                     if header.get("size", {}).get("px") in (28, 36):
                         header["size"] = {"px": 22}
                         changed = True
@@ -60,8 +63,8 @@ def install(argv=None):
                         children.reverse()
                         changed = True
                     focus = node.setdefault("focus", {})
-                    border = {"width": 1, "color": "muted"}
-                    idle_border = {"width": 1, "color": "border"}
+                    border = {"width": 2, "color": "#a68b55"}
+                    idle_border = {"width": 2, "color": "border"}
                     if focus.get("border") != border or node.get("border") != idle_border:
                         focus["border"] = border
                         node["border"] = idle_border

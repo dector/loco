@@ -2,6 +2,8 @@
 export const MOD = 'focus-view';
 export const ROOT = 'herdr-focus-root';
 export const MAX_CELLS = 16;
+export const PANEL_RADIUS = 4;
+export const ACTIVE_BORDER = Object.freeze({ width: 2, color: '#a68b55' });
 let sequence = 0;
 const clone = value => JSON.parse(JSON.stringify(value));
 const uid = kind => `fv-${kind}-${Date.now().toString(36)}-${sequence++}`;
@@ -30,7 +32,7 @@ export function newCell(value = null) {
   const chosen = normalizeSelection(value);
   const id = uid('cell');
   return {
-    id, type: 'column', resizable: false, border: border(), focus: { border: { width: 1, color: 'muted' } },
+    id, type: 'column', resizable: false, radius: PANEL_RADIUS, border: { width: ACTIVE_BORDER.width, color: 'border' }, focus: { border: { ...ACTIVE_BORDER } },
     children: [
       { id: `${id}-body`, type: 'block', content: chosen ? { terminal: chosen.terminal } : { mod: MOD, props: { role: 'empty', cell: id } } },
       { id: `${id}-header`, type: 'block', size: { px: 22 }, content: { mod: MOD, props: { role: 'cell', cell: id, selection: chosen } } },
@@ -126,8 +128,10 @@ export function normalizeLayout(layout) {
       header.content?.props?.role === 'cell' && header.content.props.cell === cell.id &&
       Object.hasOwn(header.content.props, 'selection');
     if (!owned) continue;
-    cell.border = border();
-    cell.focus = { ...cell.focus, border: { width: 1, color: 'muted' } };
+    cell.radius = PANEL_RADIUS;
+    // Reserve the focus border's space even when inactive; terminals must not resize on focus.
+    cell.border = { width: ACTIVE_BORDER.width, color: 'border' };
+    cell.focus = { ...cell.focus, border: { ...ACTIVE_BORDER } };
     const legacy = cell.resizable === true || cell.resizable === undefined;
     if (legacy) {
       cell.resizable = false;
