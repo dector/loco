@@ -724,11 +724,31 @@ test('New Terminal leads the picker and uses the first cell tab project, not the
   assert.equal(model.panelTabs(cell)[0].terminal, 't1');
   assert.equal(model.selection(cell).terminal, 'new-term');
   assert.deepEqual(h.state.calls.at(-1), { command: 'pane.focus', args: { terminal: 'new-term' } });
-  h.state.deferred.shift()();
-  assert.equal(h.state.calls.at(-1).command, `focus-view.focus-cell:${cell.id}`);
-  h.state.props.role = 'toolbar';
-  h.view.focusCell(cell.id);
-  assert.deepEqual(h.state.calls.at(-1), { command: 'pane.focus', args: { terminal: 'new-term' } });
+  assert.ok(h.state.calls.some(call => call.command === 'focus-view.focus-assignment'));
+  assert.equal(h.state.deferred.length, 0, 'no focus timer may belong to the closed picker');
+  const toolbar = harness('toolbar', h.state.tree, { shared: h.state.shared, terminals: h.state.terminals, isChecking: true });
+  toolbar.state.isChecking = false;
+  toolbar.view.finishAssignmentFocus();
+  assert.equal(toolbar.state.deferred.length, 1);
+  toolbar.state.deferred.shift()();
+  assert.deepEqual(toolbar.state.calls.at(-1), { command: 'pane.focus', args: { terminal: 'new-term' } });
+  assert.equal(toolbar.state.shared.get('focus-view.tab-focus'), null);
+});
+
+test('assignment focus handoff preserves the new border and cancels stale targets', () => {
+  const h = harness('picker', model.createLayout(1, 1, [select(1)]));
+  h.view.choose(h.view.entries().find(entry => entry.choice.terminal === 't2'), h.cx);
+  const pending = h.state.shared.get('focus-view.tab-focus');
+  const toolbar = harness('toolbar', h.state.tree, { shared: h.state.shared, isChecking: true });
+  toolbar.state.isChecking = false;
+  toolbar.state.focused = { terminal: 't1' };
+  toolbar.view.syncFocusBorder();
+  assert.equal(toolbar.state.calls.length, 0, 'old focus must not trigger another layout replacement');
+  assert.deepEqual(model.cells(toolbar.state.tree)[0].border, model.ACTIVE_BORDER);
+  toolbar.view.finishAssignmentFocus();
+  toolbar.state.shared.set('focus-view.tab-focus', { ...pending, token: 'newer-request' });
+  toolbar.state.deferred.shift()();
+  assert.equal(toolbar.state.calls.length, 0, 'a stale handoff must not steal focus');
 });
 
 test('New Terminal is disabled without a project and stops attaching after dismissal', () => {
@@ -924,7 +944,7 @@ test('native picker searches real catalog and assigns a terminal, not a tab sele
   assert.equal(selected.terminal, 't2');
   assert.equal(selected.tabId, 'tab2');
   assert.deepEqual(h.state.closed, ['dialog']);
-  assert.ok(h.state.calls.every(call => ['layout.set', 'pane.focus'].includes(call.command)));
+  assert.ok(h.state.calls.every(call => ['layout.set', 'pane.focus', 'focus-view.focus-assignment'].includes(call.command)));
   assert.deepEqual(h.state.calls.at(-1), { command: 'pane.focus', args: { terminal: 't2' } });
 });
 test('picker revalidates terminal liveness and duplicate use at click time', () => {

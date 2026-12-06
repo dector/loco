@@ -75,6 +75,7 @@ export default class FocusView extends View {
             openOverlay({ mod: MOD, props: { role: "actions", cell: cell?.id }, width: 420, height: 360 });
           }
           else if (command === "tab-next" || command === "tab-prev") this.cycleTab(command === "tab-next" ? 1 : -1);
+          else if (command === "focus-assignment") this.finishAssignmentFocus();
           else if (command.startsWith("focus-cell:")) this.attempt(() => this.focusCell(command.slice(11)));
           else if (command.startsWith("go:")) this.navigate(command.slice(3));
         }
@@ -646,26 +647,45 @@ export default class FocusView extends View {
     if (used.some(selected => selected.terminal === entry.choice.terminal)) return "Already in this view";
     return "";
   }
+  finishAssignmentFocus() {
+    // This runs on the persistent toolbar, never on the dismissed picker.
+    const pending = shared(TAB_FOCUS_KEY);
+    if (!pending) return;
+    this.afterMount(() => {
+      if (shared(TAB_FOCUS_KEY)?.token !== pending.token) return;
+      this.attempt(() => {
+        if (shared("layout") !== MOD || !appWindow()?.visible || shared(ZOOM_KEY)?.overlay) return;
+        const cell = findCell(this.current(), pending.cell);
+        if (selection(cell)?.terminal !== pending.terminal) return;
+        this.focusCell(pending.cell);
+      });
+      if (shared(TAB_FOCUS_KEY)?.token === pending.token) setShared(TAB_FOCUS_KEY, null);
+    });
+  }
   choose(entry, cx) {
     if (!entry || this.creatingTerminal) return;
     const reason = this.disabledReason(entry);
     if (reason) { this.error = reason; cx?.notify(); return; }
     if (entry.newTerminal) return this.createTerminal(cx);
-    this.change(tree => assignCell(tree, this.options().cell, entry.choice), cx, true);
+    const pending = { cell: this.options().cell, terminal: entry.choice.terminal,
+      token: `${this.focusOwner}-${this.tabFocusSequence = (this.tabFocusSequence ?? 0) + 1}` };
+    this.change(tree => {
+      const next = assignCell(tree, pending.cell, entry.choice);
+      // Keep the intended cell active while the old keyboard target is
+      // unmounted, so toolbar renders do not save stale focus or borders.
+      findCell(next, pending.cell).border = { ...ACTIVE_BORDER };
+      setShared(CELL_KEY, pending.cell);
+      setShared(EMPTY_KEY, null);
+      setShared(TAB_FOCUS_KEY, pending);
+      return next;
+    }, cx, true);
     if (!this.error) {
       this.remember(entry.choice.terminal);
       setShared("focus-view.active-cell", this.options().cell);
+      // Queue the handoff now. Picker-owned timers are destroyed on close.
+      run(`${MOD}.focus-assignment`);
       run("pane.focus", { terminal: entry.choice.terminal });
       setShared(ACTIVE_KEY, entry.choice.terminal);
-      // The assignment replaces the terminal body. Focus again through the
-      // surviving toolbar after it mounts, rather than only the source pane.
-      const cell = this.options().cell;
-      const terminal = entry.choice.terminal;
-      this.afterMount(() => {
-        if (shared("layout") !== MOD || shared(CELL_KEY) !== cell) return;
-        if (selection(findCell(this.current(), cell))?.terminal !== terminal) return;
-        run(`${MOD}.focus-cell:${cell}`);
-      });
     }
   }
   move(delta, cx) {
