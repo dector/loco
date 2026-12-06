@@ -53,10 +53,21 @@ class InstallerTests(unittest.TestCase):
         installed = json.loads(keys.read_text())
         self.assertEqual(installed["global"]["ctrl-alt-shift-o"], "mod.open:focus-view")
         self.assertEqual(installed["layout:focus-view"]["ctrl-alt-shift-o"], "focus-view.leave")
+        self.assertEqual(installed["layout:focus-view"]["alt-["], "focus-view.tab-prev")
+        self.assertEqual(installed["layout:focus-view"]["alt-]"], "focus-view.tab-next")
         self.assertEqual(installed["global"]["ctrl-p"], "app.palette")
         self.assertEqual(installed["terminal"], {"ctrl-c": "send:test"})
         backups = list((self.home / "focus-view-backups").glob("*/keys.json"))
         self.assertEqual(backups[0].read_text(), original)
+
+    def test_tab_shortcut_conflict_leaves_keys_untouched(self):
+        self.home.mkdir(parents=True)
+        keys = self.home / "keys.json"
+        original = json.dumps({"global": {}, "layout:focus-view": {"alt-]": "custom.action"}})
+        keys.write_text(original)
+        result = self.run_install("--skip-check")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(keys.read_text(), original)
 
     def test_navigation_shortcuts_are_remapped_only_in_focus_view(self):
         self.home.mkdir(parents=True)
@@ -85,6 +96,7 @@ class InstallerTests(unittest.TestCase):
         expected = json.loads(original_text)
         expected["global"]["ctrl-alt-shift-o"] = "mod.open:focus-view"
         expected["layout:focus-view"].update({
+            "alt-[": "focus-view.tab-prev", "alt-]": "focus-view.tab-next",
             "ctrl-alt-shift-o": "focus-view.leave",
             "ctrl-alt-f": "focus-view.toggle-zoom",
             "ctrl-h": "focus-view.go:left", "ctrl-l": "focus-view.go:right",
@@ -109,6 +121,7 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         installed = json.loads(keys.read_text())
         self.assertEqual(installed["layout:focus-view"], {
+            "alt-[": "focus-view.tab-prev", "alt-]": "focus-view.tab-next",
             "ctrl-alt-shift-o": "focus-view.leave",
             "ctrl-alt-f": "focus-view.toggle-zoom",
             **{f"custom-{direction}": f"focus-view.go:{direction}"

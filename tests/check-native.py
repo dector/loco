@@ -25,11 +25,12 @@ with tempfile.TemporaryDirectory(prefix="herdr-focus-roles-") as temporary:
         options = {"role": "picker" if role == "picker-empty" else "cell" if role == "cell-hover" else role}
         fixture = '''
 import FocusView from "./view.js";
-import { createLayout, cells, selection } from "./model.js";
+import { createLayout, cells, selection, addTab } from "./model.js";
 const selected = {terminal:"fixture/t7",tabId:"tab-1",tabName:"Feature",spaceName:"Project",machine:"fixture"};
 export default class CheckedFocusView extends FocusView {
   init(p, cx) {
     this.fixture = createLayout(2, 1, [selected]);
+    this.fixture = addTab(this.fixture, cells(this.fixture)[0].id, {...selected, terminal: "fixture/t8"});
     super.init(p, cx);
     this.headerHovered = HOVERED;
     this.error = "Fixture: error messages must render safely";

@@ -55,6 +55,30 @@ function cellHeader(cell) {
     child.content?.props?.role === 'cell' && child.content.props.cell === cell.id);
 }
 export function selection(cell) { return cellHeader(cell)?.content.props.selection ?? null; }
+// Legacy cells are a single implicit tab; only tab operations persist tab metadata.
+export function panelTabs(cell) { return cellHeader(cell)?.content.props.tabs ?? [selection(cell)]; }
+export function activeTab(cell) { return cellHeader(cell)?.content.props.activeTab ?? 0; }
+// The picker may replace its current tab, but inactive tabs remain reserved.
+export function usedTerminals(layout, replacingCellId) {
+  return new Set(cells(layout).flatMap(cell => panelTabs(cell).filter((value, index) =>
+    value && !(cell.id === replacingCellId && index === activeTab(cell))).map(value => value.terminal)));
+}
+function validateTabs(props, fail) {
+  const hasTabs = Object.hasOwn(props, 'tabs');
+  if (hasTabs !== Object.hasOwn(props, 'activeTab')) fail('tabs and activeTab must appear together');
+  if (!hasTabs) return [normalizeSelection(props.selection)];
+  if (!Array.isArray(props.tabs) || !props.tabs.length) fail('tabs must be a nonempty array');
+  if (!Number.isInteger(props.activeTab) || props.activeTab < 0 || props.activeTab >= props.tabs.length) fail('invalid activeTab index');
+  const values = Array.from(props.tabs, normalizeSelection);
+  if (JSON.stringify(normalizeSelection(props.selection)) !== JSON.stringify(values[props.activeTab])) fail('selection does not match active tab');
+  return values;
+}
+function setActiveSelection(cell, value) {
+  const props = cellHeader(cell).content.props;
+  props.selection = value;
+  if (Object.hasOwn(props, 'tabs')) props.tabs[props.activeTab] = value;
+  cell.children[0].content = value ? { terminal: value.terminal } : { mod: MOD, props: { role: 'empty', cell: cell.id } };
+}
 function dimensions(columns, rows) {
   if (![columns, rows].every(n => Number.isInteger(n) && n >= 1 && n <= 4)) throw new Error('Grid columns and rows must be integers from 1 to 4');
 }
@@ -94,10 +118,13 @@ export function assertFocus(layout) {
       const [body, header] = node.children;
       if (header.type !== 'block' || header.size?.px !== 22 || header.content?.mod !== MOD || header.content?.props?.role !== 'cell' || header.content.props.cell !== node.id || !Object.hasOwn(header.content.props, 'selection')) fail('malformed cell header');
       if (Object.hasOwn(header.content.props, 'name') && (typeof header.content.props.name !== 'string' || !header.content.props.name.trim() || header.content.props.name !== header.content.props.name.trim())) fail('invalid cell name');
+      for (const tab of validateTabs(header.content.props, fail)) {
+        if (!tab) continue;
+        if (seen.has(tab.terminal)) fail(`duplicate terminal ${tab.terminal}; a terminal can appear only once`);
+        seen.add(tab.terminal);
+      }
       const value = normalizeSelection(header.content.props.selection);
       if (value) {
-        if (seen.has(value.terminal)) fail(`duplicate terminal ${value.terminal}; a terminal can appear only once`);
-        seen.add(value.terminal);
         if (body.content?.terminal !== value.terminal || Object.keys(body.content).length !== 1) fail('terminal body does not match header selection');
       } else if (body.content?.mod !== MOD || body.content?.props?.role !== 'empty' || body.content?.props?.cell !== node.id) fail('malformed empty body');
       if (body.type !== 'block') fail('malformed cell body');
@@ -117,6 +144,13 @@ export function assertFocus(layout) {
 // This also moves legacy top headers below the body and upgrades the older
 // resizable-header format without rebuilding split sizes or changing cell IDs.
 export function normalizeLayout(layout) {
+  // Validate authored tab data before JSON cloning can turn holes/undefined into null.
+  for (const cell of cells(layout)) {
+    const props = cellHeader(cell)?.content.props;
+    if (props && (Object.hasOwn(props, 'tabs') || Object.hasOwn(props, 'activeTab'))) {
+      validateTabs(props, message => { throw new Error(`Invalid focus layout: ${message}`); });
+    }
+  }
   const result = clone(layout);
   if (!result || result.id !== ROOT || result.title !== 'Focus view' || result.type !== 'column') {
     assertFocus(result);
@@ -139,8 +173,9 @@ export function normalizeLayout(layout) {
     }
     if ([28, 36].includes(header.size?.px)) header.size = { px: 22 };
     if (cell.children.length === 1) {
-      normalizeSelection(header.content.props.selection);
+      validateTabs(header.content.props, message => { throw new Error(`Invalid focus layout: ${message}`); });
       header.content.props.selection = null;
+      if (Object.hasOwn(header.content.props, 'tabs')) header.content.props.tabs[header.content.props.activeTab] = null;
       cell.children.unshift({ id: `${cell.id}-body`, type: 'block', content: { mod: MOD, props: { role: 'empty', cell: cell.id } } });
     } else if (cell.children.length === 2 && cell.children[0] === header) {
       cell.children.reverse();
@@ -215,8 +250,39 @@ export function assignCell(layout, id, value) {
   const result = editable(layout, id);
   const cell = findCell(result, id);
   const chosen = normalizeSelection(value);
-  cellHeader(cell).content.props.selection = chosen;
-  cell.children[0].content = chosen ? { terminal: chosen.terminal } : { mod: MOD, props: { role: 'empty', cell: id } };
+  setActiveSelection(cell, chosen);
+  return finish(result);
+}
+export function addTab(layout, id, value = null) {
+  const result = editable(layout, id);
+  const cell = findCell(result, id);
+  const props = cellHeader(cell).content.props;
+  props.tabs = [...panelTabs(cell), normalizeSelection(value)];
+  props.activeTab = props.tabs.length - 1;
+  setActiveSelection(cell, props.tabs[props.activeTab]);
+  return finish(result);
+}
+export function switchTab(layout, id, delta) {
+  if (!Number.isSafeInteger(delta)) throw new Error('Tab delta must be an integer');
+  const result = editable(layout, id);
+  const cell = findCell(result, id);
+  const props = cellHeader(cell).content.props;
+  const tabs = panelTabs(cell);
+  // Switching a legacy single tab does not require migrating its metadata.
+  if (Object.hasOwn(props, 'tabs')) props.activeTab = ((props.activeTab + delta % tabs.length) % tabs.length + tabs.length) % tabs.length;
+  setActiveSelection(cell, tabs[activeTab(cell)]);
+  return finish(result);
+}
+export function removeTab(layout, id) {
+  const result = editable(layout, id);
+  const cell = findCell(result, id);
+  const props = cellHeader(cell).content.props;
+  if (panelTabs(cell).length === 1) setActiveSelection(cell, null);
+  else {
+    props.tabs.splice(props.activeTab, 1);
+    props.activeTab = Math.min(props.activeTab, props.tabs.length - 1);
+    setActiveSelection(cell, props.tabs[props.activeTab]);
+  }
   return finish(result);
 }
 // Names belong only to this focus cell, never to its source tab or terminal.
@@ -264,10 +330,10 @@ export function reshape(layout, columns, rows) {
   dimensions(columns, rows);
   const result = editable(layout);
   const entries = cells(result);
-  const occupied = entries.filter(cell => selection(cell));
+  const occupied = entries.filter(cell => panelTabs(cell).some(Boolean));
   const capacity = columns * rows;
   if (occupied.length > capacity) throw new Error(`Grid has ${capacity} cells but ${occupied.length} are occupied; reshape would lose terminals`);
-  const retained = [...occupied, ...entries.filter(cell => !selection(cell))].slice(0, capacity);
+  const retained = [...occupied, ...entries.filter(cell => !panelTabs(cell).some(Boolean))].slice(0, capacity);
   while (retained.length < capacity) retained.push(newCell());
   retained.forEach(neutralSize);
   result.children[1] = transferSize(result.children[1], boardGrid(columns, rows, retained));

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { MOD, ROOT, MAX_CELLS, newCell, createLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, assertFocus, normalizeLayout, catalog } from '../native/mods/focus-view/model.js';
+import { MOD, ROOT, MAX_CELLS, newCell, createLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, assertFocus, normalizeLayout, catalog, panelTabs, activeTab, addTab, switchTab, removeTab, usedTerminals } from '../native/mods/focus-view/model.js';
 
 const chosen = n => ({ terminal: `machine/t${n}`, tabId: `tab${n}`, tabName: `Work ${n}`, spaceName: 'Project', machine: 'machine' });
 const addresses = layout => cells(layout).map(selection).filter(Boolean).map(s => s.terminal);
@@ -379,4 +379,101 @@ test('directional navigation follows grids, weights and nested splits without mu
   assert.equal(go(split, chosen(1).terminal, 'down', live), chosen(3).terminal);
   assert.equal(go(split, chosen(3).terminal, 'right', live), chosen(2).terminal);
   assert.equal(go(split, chosen(1).terminal, 'right', new Set([chosen(3).terminal])), null);
+});
+
+test('legacy cells expose implicit tabs without changing saved metadata', () => {
+  const layout = freeze(createLayout(1, 1, [chosen(1)]));
+  const id = cells(layout)[0].id;
+  assert.deepEqual(panelTabs(cells(layout)[0]), [chosen(1)]);
+  assert.equal(activeTab(cells(layout)[0]), 0);
+  for (const result of [normalizeLayout(layout), switchTab(layout, id, -1), assignCell(layout, id, chosen(2)), removeTab(layout, id)]) {
+    safety(result);
+    const props = cells(result)[0].children[1].content.props;
+    assert.equal('tabs' in props, false);
+    assert.equal('activeTab' in props, false);
+  }
+});
+
+test('tab operations clone inputs, mount only active terminals, wrap and preserve inactive assignments', () => {
+  let layout = freeze(createLayout(1, 1, [chosen(1)]));
+  const id = cells(layout)[0].id;
+  const input = chosen(2);
+  layout = addTab(layout, id, input);
+  input.tabName = 'changed';
+  assert.deepEqual(panelTabs(cells(layout)[0]), [chosen(1), chosen(2)]);
+  assert.equal(activeTab(cells(layout)[0]), 1);
+  assert.deepEqual(nodes(layout).filter(n => n.content?.terminal).map(n => n.content.terminal), [chosen(2).terminal]);
+  layout = addTab(freeze(layout), id);
+  assert.deepEqual(panelTabs(cells(layout)[0]), [chosen(1), chosen(2), null]);
+  assert.equal(selection(cells(layout)[0]), null);
+  layout = switchTab(freeze(layout), id, 1);
+  assert.equal(activeTab(cells(layout)[0]), 0);
+  layout = switchTab(freeze(layout), id, -4);
+  assert.equal(activeTab(cells(layout)[0]), 2);
+  layout = assignCell(freeze(layout), id, chosen(3));
+  assert.deepEqual(panelTabs(cells(layout)[0]), [chosen(1), chosen(2), chosen(3)]);
+  layout = removeTab(freeze(layout), id);
+  assert.equal(activeTab(cells(layout)[0]), 1);
+  assert.deepEqual(selection(cells(layout)[0]), chosen(2));
+  layout = switchTab(layout, id, -1);
+  layout = removeTab(layout, id);
+  assert.deepEqual(panelTabs(cells(layout)[0]), [chosen(2)]);
+  layout = removeTab(layout, id);
+  assert.deepEqual(panelTabs(cells(layout)[0]), [null]);
+  assert.equal(activeTab(cells(layout)[0]), 0);
+  safety(layout);
+});
+
+test('tabs reject duplicate terminals, malformed selections, indices and active selection mismatches', () => {
+  const source = createLayout(2, 1, [chosen(1), chosen(2)]);
+  const id = cells(source)[0].id;
+  assert.throws(() => addTab(source, id, chosen(1)), /duplicate terminal/);
+  assert.throws(() => addTab(source, id, chosen(2)), /duplicate terminal/);
+  const layout = addTab(source, id, chosen(3));
+  assert.throws(() => assignCell(layout, id, chosen(1)), /duplicate terminal/);
+  assert.throws(() => assignCell(layout, cells(layout)[1].id, chosen(1)), /duplicate terminal/);
+  for (const mutate of [
+    p => { p.activeTab = -1; }, p => { p.activeTab = 2; }, p => { p.activeTab = 0.5; },
+    p => { delete p.activeTab; }, p => { delete p.tabs; }, p => { p.tabs = []; },
+    p => { p.tabs = null; }, p => { p.tabs[0] = {}; }, p => { p.tabs[0] = undefined; },
+    p => { p.tabs[0] = chosen(2); }, p => { p.tabs[0] = chosen(3); },
+    p => { p.selection = chosen(4); },
+  ]) {
+    const invalid = structuredClone(layout);
+    mutate(cells(invalid)[0].children[1].content.props);
+    assert.throws(() => assertFocus(invalid));
+    assert.throws(() => normalizeLayout(invalid));
+  }
+  for (const delta of [NaN, Infinity, 0.1, '1']) assert.throws(() => switchTab(layout, id, delta), /integer/);
+  for (const operation of [addTab, switchTab, removeTab]) assert.throws(() => operation(layout, 'missing', 1), /not found/);
+});
+
+test('body removal clears only the active tab and reshape retains inactive assignments', () => {
+  let layout = createLayout(2, 1);
+  const id = cells(layout)[1].id;
+  layout = assignCell(layout, id, chosen(1));
+  layout = addTab(layout, id, chosen(2));
+  findCell(layout, id).children.shift();
+  const repaired = normalizeLayout(freeze(layout));
+  assert.deepEqual(panelTabs(findCell(repaired, id)), [chosen(1), null]);
+  assert.equal(activeTab(findCell(repaired, id)), 1);
+  assert.equal(selection(findCell(repaired, id)), null);
+  assert.deepEqual(normalizeLayout(repaired), repaired);
+  const compact = reshape(freeze(repaired), 1, 1);
+  assert.equal(cells(compact)[0].id, id);
+  assert.deepEqual(panelTabs(cells(compact)[0]), [chosen(1), null]);
+  assert.deepEqual(selection(cells(switchTab(compact, id, -1))[0]), chosen(1));
+  const full = assignCell(repaired, cells(repaired)[0].id, chosen(3));
+  assert.throws(() => reshape(full, 1, 1), /lose terminals/);
+  safety(compact);
+});
+
+test('picker reservations include inactive terminals, excluding only the replaced active tab', () => {
+  let layout = createLayout(2, 1, [chosen(1), chosen(2)]);
+  const id = cells(layout)[0].id;
+  layout = addTab(layout, id, chosen(3));
+  assert.deepEqual(usedTerminals(layout), new Set([chosen(1).terminal, chosen(3).terminal, chosen(2).terminal]));
+  assert.deepEqual(usedTerminals(layout, id), new Set([chosen(1).terminal, chosen(2).terminal]));
+  layout = addTab(layout, id);
+  assert.equal(usedTerminals(layout, id).size, 3);
 });

@@ -64,6 +64,8 @@ Or manually merge these bindings into `~/.config/herdr-app/keys.json` (keep the 
 
 ### Panel fullscreen shortcut
 
+Each panel can hold multiple terminal tabs. Use the panel menu’s **Add tab** to select another terminal, and **Remove tab** to drop the current tab without stopping its session. Right-aligned footer dots show the active tab (●) and inactive tabs (○), without shifting the centered title. Click a dot or press **Alt+[ / Alt+]** to cycle tabs in the focused panel (wrapping at either end). The selected terminal receives keyboard input; background sessions keep running. Tab switching pauses during fullscreen. Rerun the installer to register these layout-scoped shortcuts (`--no-shortcut` skips them).
+
 **Ctrl+Alt+F** opens the active terminal in a fullscreen overlay; press it again or click **Restore** to return. The original board stays mounted underneath with unchanged splits, sizes, and assignments, so unrelated terminal views are not detached and replayed. Only the expanded session changes terminal size and may redraw. Esc is passed to the terminal, not used to close fullscreen. Directional board navigation pauses while fullscreen; editing the board or leaving Focus View closes fullscreen first. No Herdr rebuild is needed. The binding applies only in Focus View; rerun the installer on your desktop to register it (`--no-shortcut` skips it). Conflicting Focus View bindings are refused.
 
 ### Directional navigation shortcuts

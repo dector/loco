@@ -100,6 +100,11 @@ def install(argv=None):
             zoom_action = "focus-view.toggle-zoom"
             if zoom_chord in context and context[zoom_chord] != zoom_action:
                 parser.error(f"{zoom_chord} already has a Focus View binding; keys.json was left untouched")
+            tab_bindings = {"alt-[": "focus-view.tab-prev", "alt-]": "focus-view.tab-next"}
+            for key, binding in tab_bindings.items():
+                if key in context and context[key] != binding:
+                    parser.error(f"{key} already has a Focus View binding; keys.json was left untouched")
+            context.update(tab_bindings)
             bindings[chord] = action
             context[chord] = leave_action
             context[zoom_chord] = zoom_action

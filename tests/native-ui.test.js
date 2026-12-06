@@ -16,7 +16,7 @@ function element() {
     if (key === 'when') return (condition, callback) => condition ? callback(proxy) : proxy;
     if (key.startsWith('on_')) return (...args) => { target.events[key] = args.at(-1); return proxy; };
     if (key === '_node') return target;
-    if (key === 'bg' || key === 'text_color' || key === 'font_weight' || key === 'opacity') return value => { target.styles[key] = value; return proxy; };
+    if (key === 'bg' || key === 'text_color' || key === 'font_weight' || key === 'opacity' || key === 'text_size') return value => { target.styles[key] = value; return proxy; };
     return () => proxy;
   }});
   return proxy;
@@ -69,6 +69,64 @@ function harness(role, tree = model.createLayout(), overrides = {}) {
   };
   return { state, view, cx, input, click };
 }
+
+test('single-tab panels have no indicators; small dots follow panel focus colors', () => {
+  const tree = model.createLayout(1, 1, [select(1)]);
+  const h = harness('cell', tree, { theme: { foreground: '#abcdef' } });
+  assert.equal(byId(h.view.renderCell(), 'focus-tab-indicators'), null);
+  h.state.tree = model.addTab(tree, model.cells(tree)[0].id, select(2));
+  let dot = byId(h.view.renderCell(), 'focus-tab-0');
+  assert.equal(dot.styles.text_size, 7);
+  assert.equal(dot.styles.text_color, '#abcdef');
+  assert.equal(dot.styles.opacity, 0.55);
+  h.state.focused = { terminal: 't2' };
+  dot = byId(h.view.renderCell(), 'focus-tab-0');
+  assert.equal(dot.styles.text_color, model.ACTIVE_BORDER.color);
+  assert.equal(dot.styles.opacity, 1);
+});
+
+test('panel dots switch only that panel and focus the selected session', () => {
+  let tree = model.createLayout(1, 1, [select(1)]);
+  const id = model.cells(tree)[0].id;
+  tree = model.addTab(tree, id, select(2));
+  const h = harness('cell', tree, { focused: { terminal: 't2' } });
+  const footer = h.view.renderCell();
+  assert.deepEqual(byId(footer, 'focus-tab-0')._node.children, ['○']);
+  assert.deepEqual(byId(footer, 'focus-tab-1')._node.children, ['●']);
+  h.click('focus-tab-0');
+  assert.equal(model.selection(model.cells(h.state.tree)[0]).terminal, 't1');
+  assert.deepEqual(h.state.calls.at(-1), { command: 'pane.focus', args: { terminal: 't1' } });
+  h.view.headerHovered = true;
+  assert.ok(byId(h.view.renderCell(), 'focus-tab-indicators'));
+});
+
+test('tab commands wrap, handle empty tabs, and ignore hidden windows and zoom', async () => {
+  let tree = model.createLayout(1, 1, [select(1)]);
+  const id = model.cells(tree)[0].id;
+  tree = model.addTab(tree, id);
+  const h = harness('toolbar', tree);
+  h.state.shared.set('focus-view.active-cell', id);
+  h.state.tasks[0]();
+  h.state.commandWaiters.shift()('tab-next');
+  await Promise.resolve();
+  assert.equal(model.selection(model.cells(h.state.tree)[0]).terminal, 't1');
+  assert.equal(h.state.calls.at(-1).args.terminal, 't1');
+  h.state.calls = [];
+  h.state.visible = false;
+  h.view.cycleTab(1);
+  h.state.visible = true;
+  h.state.shared.set('focus-view.panel-zoom', { overlay: 'zoom' });
+  h.view.cycleTab(1);
+  assert.deepEqual(h.state.calls, []);
+});
+
+test('picker rejects sessions held in inactive tabs', () => {
+  let tree = model.createLayout(1, 1, [select(1)]);
+  tree = model.addTab(tree, model.cells(tree)[0].id, select(2));
+  const h = harness('picker', tree);
+  assert.equal(h.view.disabledReason({ choice: select(1) }), 'Already in this view');
+  assert.equal(h.view.disabledReason({ choice: select(2) }), '');
+});
 
 test('zoom uses a fullscreen terminal overlay without hiding or replacing the board', async () => {
   const tree = model.createLayout(2, 2, [select(1), select(2)]);
@@ -421,7 +479,8 @@ test('native picker searches real catalog and assigns a terminal, not a tab sele
   assert.equal(selected.terminal, 't2');
   assert.equal(selected.tabId, 'tab2');
   assert.deepEqual(h.state.closed, ['dialog']);
-  assert.ok(h.state.calls.every(call => call.command === 'layout.set'));
+  assert.ok(h.state.calls.every(call => ['layout.set', 'pane.focus'].includes(call.command)));
+  assert.deepEqual(h.state.calls.at(-1), { command: 'pane.focus', args: { terminal: 't2' } });
 });
 test('picker revalidates terminal liveness and duplicate use at click time', () => {
   const h = harness('picker', model.createLayout(2, 1, [null, select(2)]));

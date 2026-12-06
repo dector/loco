@@ -1,7 +1,7 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { theme, props, layout, layouts, spaces, panes, terminals, run, shared, setShared, openOverlay, closeOverlay, checking, focused, terminalRows, nextCommand, window as appWindow } from "herdr";
-import { MOD, ROOT, MAX_CELLS, PANEL_RADIUS, ACTIVE_BORDER, normalizeLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, catalog, directionalTerminal, restorePanelVisibility } from "./model.js";
+import { MOD, ROOT, MAX_CELLS, PANEL_RADIUS, ACTIVE_BORDER, normalizeLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, catalog, directionalTerminal, restorePanelVisibility, panelTabs, activeTab, addTab, switchTab, removeTab } from "./model.js";
 
 // Native GPUI only. Cells attach existing terminal sessions; no sessions are spawned,
 // moved, killed, or relabelled by this mod.
@@ -43,6 +43,7 @@ export default class FocusView extends View {
           if (shared("layout") !== MOD) continue;
           if (command === "leave") this.leave();
           else if (command === "toggle-zoom") this.toggleZoom();
+          else if (command === "tab-next" || command === "tab-prev") this.cycleTab(command === "tab-next" ? 1 : -1);
           else if (command.startsWith("go:")) this.navigate(command.slice(3));
         }
       });
@@ -149,6 +150,23 @@ export default class FocusView extends View {
       if (target) {
         run("pane.focus", { terminal: target });
         setShared(ACTIVE_KEY, target);
+      }
+    });
+  }
+  cycleTab(delta, id) {
+    if (checking() || shared("layout") !== MOD || !appWindow()?.visible || shared(ZOOM_KEY)?.overlay) return;
+    this.attempt(() => {
+      const tree = this.current();
+      const cell = id ? findCell(tree, id) : cells(tree).find(cell => selection(cell)?.terminal === focused()?.terminal)
+        ?? findCell(tree, shared("focus-view.active-cell"));
+      if (!cell || panelTabs(cell).length < 2) return;
+      const next = switchTab(tree, cell.id, delta);
+      setShared("focus-view.active-cell", cell.id);
+      run("layout.set", { layout: next });
+      const terminal = selection(findCell(next, cell.id))?.terminal;
+      if (terminal && terminals().some(item => item.address === terminal && item.state === "live")) {
+        run("pane.focus", { terminal });
+        setShared(ACTIVE_KEY, terminal);
       }
     });
   }
@@ -296,16 +314,25 @@ export default class FocusView extends View {
     const spacedTitle = Array.from(title).join("\u2002");
     return v_flex().id("focus-cell-header").size_full().min_w(0).bg(background).px(6).justify_center()
       .on_hover((hovered, cx) => { this.headerHovered = hovered; cx.notify(); })
-      .on_mouse_down("left", () => { if (selected) run("pane.focus", { terminal: selected.terminal }); })
+      .on_mouse_down("left", () => {
+        setShared("focus-view.active-cell", p.cell);
+        if (selected) run("pane.focus", { terminal: selected.terminal });
+      })
       .child(h_flex().relative().items_center().justify_center().min_w(0).w_full().h_full()
         .child(div().id("focus-cell-title").flex_1().min_w(0).px(6).truncate()
           .when(!this.headerHovered, node => node.text_center().font_weight(800))
           .text_size(11).text_color(t.foreground).opacity(active ? 0.8 : 0.55).child(this.headerHovered ? sourceTitle : spacedTitle))
-        .when(Boolean(this.headerHovered), node => node.child(h_flex().id("focus-cell-controls").flex_none().items_center().gap(4).bg(background)
+        .when(Boolean(cell) && panelTabs(cell).length > 1, node => node.child(h_flex().id("focus-tab-indicators").absolute().right(0).h_full().items_center().gap(4).bg(background)
+          .children(panelTabs(cell).map((_tab, index) => div().id(`focus-tab-${index}`).text_size(7)
+            .text_color(active ? ACTIVE_BORDER.color : t.foreground).opacity(active ? 1 : 0.55)
+            .cursor_pointer().on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+            .on_click(() => this.cycleTab(index - activeTab(cell), p.cell))
+            .child(index === activeTab(cell) ? "●" : "○")))))
+        .when(Boolean(this.headerHovered), node => node.child(h_flex().id("focus-cell-controls").flex_none().items_center().gap(4).bg(background).pr(cell && panelTabs(cell).length > 1 ? panelTabs(cell).length * 11 + 6 : 0)
           .child(this.button("focus-replace", selected ? "Replace" : "+ Add", () => this.picker(p.cell)))
           .child(this.button("focus-split-x", "↔", (_event, cx) => this.change(tree => splitCell(tree, p.cell, "right"), cx), count < MAX_CELLS))
           .child(this.button("focus-split-y", "↕", (_event, cx) => this.change(tree => splitCell(tree, p.cell, "down"), cx), count < MAX_CELLS))
-          .child(this.button("focus-cell-menu", "…", () => openOverlay({ mod: MOD, props: { role: "cell-menu", cell: p.cell }, width: 490, height: 380 }))))))
+          .child(this.button("focus-cell-menu", "…", () => openOverlay({ mod: MOD, props: { role: "cell-menu", cell: p.cell }, width: 490, height: 470 }))))))
       .when(Boolean(this.error), node => node.child(this.errorLine()));
   }
   renderEmpty() {
@@ -322,6 +349,18 @@ export default class FocusView extends View {
       .child(this.button("focus-rename", "Rename", () => {
         this.close();
         openOverlay({ mod: MOD, props: { role: "rename", cell: id }, width: 490, height: 240 });
+      }))
+      .child(this.button("focus-add-tab", "Add tab", (_event, cx) => {
+        choose(tree => addTab(tree, id), cx);
+        if (!this.error) {
+          setShared("focus-view.active-cell", id);
+          this.picker(id);
+        }
+      }))
+      .child(this.button("focus-remove-tab", "Remove tab · keep terminal running", (_event, cx) => {
+        choose(tree => removeTab(tree, id), cx);
+        const terminal = selection(findCell(this.current(), id))?.terminal;
+        if (terminal) run("pane.focus", { terminal });
       }))
       .child(this.button("focus-menu-x", "Split side by side", (_event, cx) => choose(tree => splitCell(tree, id, "right"), cx)))
       .child(this.button("focus-menu-y", "Split top and bottom", (_event, cx) => choose(tree => splitCell(tree, id, "down"), cx)))
@@ -363,7 +402,7 @@ export default class FocusView extends View {
     if (!entry?.choice) return "No terminal panes · native mod panes cannot be embedded";
     if (entry.choice.unavailable || !terminals().some(terminal => terminal.address === entry.choice.terminal && terminal.state === "live")) return "Terminal unavailable / machine disconnected";
     let used = [];
-    try { used = cells(this.current()).filter(cell => cell.id !== this.options().cell).map(selection).filter(Boolean); } catch { return "Focus View is no longer active"; }
+    try { used = cells(this.current()).flatMap(cell => panelTabs(cell).filter((value, index) => value && (cell.id !== this.options().cell || index !== activeTab(cell)))); } catch { return "Focus View is no longer active"; }
     if (used.some(selected => selected.terminal === entry.choice.terminal)) return "Already in this view";
     return "";
   }
@@ -372,7 +411,12 @@ export default class FocusView extends View {
     const reason = this.disabledReason(entry);
     if (reason) { this.error = reason; cx?.notify(); return; }
     this.change(tree => assignCell(tree, this.options().cell, entry.choice), cx, true);
-    if (!this.error) this.remember(entry.choice.terminal);
+    if (!this.error) {
+      this.remember(entry.choice.terminal);
+      setShared("focus-view.active-cell", this.options().cell);
+      run("pane.focus", { terminal: entry.choice.terminal });
+      setShared(ACTIVE_KEY, entry.choice.terminal);
+    }
   }
   move(delta, cx) {
     const entries = this.entries();
