@@ -145,6 +145,7 @@ test('action overlay lets the mod handle Escape instead of host dismissal', asyn
   await Promise.resolve();
   assert.equal(h.state.overlays.at(-1).props.role, 'actions');
   assert.equal(h.state.overlays.at(-1).kind, 'window');
+  assert.equal(h.state.overlays.at(-1).frame, 'none');
 });
 
 test('Escape from Tabs and Cell returns to root without closing', () => {
@@ -228,7 +229,12 @@ test('tab map appears only under Tabs and follows the active tab through moves',
     const map = byId(rendered, 'focus-tab-map');
     assert.ok(map);
     assert.equal(rendered._node.children.at(-1), map);
-    assert.equal(byId(rendered, 'focus-tab-map-squares')._node.children.length, 3);
+    const squares = byId(rendered, 'focus-tab-map-squares');
+    assert.equal(squares._node.children.length, 3);
+    assert.ok(Object.hasOwn(squares.styles, 'justify_center'));
+    assert.equal(map.styles.bg, '#111111');
+    assert.equal(byId(rendered, 'focus-actions-card').styles.bg, '#111111');
+    assert.equal(rendered.styles.bg, undefined);
     for (let index = 0; index < 3; index++) {
       const square = byId(rendered, `focus-tab-map-${index}`);
       assert.equal(square.styles.bg, index === active ? '#aabbcc' : '#111111');

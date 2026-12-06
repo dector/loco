@@ -76,7 +76,7 @@ export default class FocusView extends View {
             const cell = this.activeCell() ?? findCell(this.current(), shared(CELL_KEY));
             // Dialog overlays are dismissed by the host on Escape before the
             // menu can navigate back. Windows leave Escape to the focused mod.
-            openOverlay({ mod: MOD, kind: "window", props: { role: "actions", cell: cell?.id }, width: 420, height: 360 });
+            openOverlay({ mod: MOD, kind: "window", frame: "none", props: { role: "actions", cell: cell?.id }, width: 420, height: 360 });
           }
           else if (command === "tab-next" || command === "tab-prev") this.cycleTab(command === "tab-next" ? 1 : -1);
           else if (command === "focus-assignment") this.finishAssignmentFocus();
@@ -917,11 +917,12 @@ export default class FocusView extends View {
     if (!cell) return null;
     const tabs = panelTabs(cell);
     const active = activeTab(cell);
-    return v_flex().id("focus-tab-map").flex_none().p(12).gap(8).rounded(6).bg(t.popover)
+    return v_flex().id("focus-tab-map").flex_none().mx(24).p(12).gap(8).items_center().rounded(6)
+      .border_1().border_color(t.muted).bg(t.popover)
       .child(div().text_size(10).text_color(t.muted).child(`Tabs · ${active + 1} of ${tabs.length}`))
-      .child(h_flex().id("focus-tab-map-squares").items_center().gap(6)
+      .child(h_flex().id("focus-tab-map-squares").w_full().items_center().justify_center().gap(6)
         .children(tabs.map((_tab, index) => div().id(`focus-tab-map-${index}`).flex_none()
-          .size(Math.max(2, Math.min(24, Math.floor(372 / tabs.length) - 6))).rounded(2)
+          .size(Math.max(2, Math.min(24, Math.floor(324 / tabs.length) - 6))).rounded(2)
           .border_1().border_color(index === active ? t.accent : t.muted)
           .bg(index === active ? t.accent : t.popover)
           .tooltip(`Tab ${index + 1}${index === active ? " (current)" : ""}`))));
@@ -935,7 +936,7 @@ export default class FocusView extends View {
       const enabled = entries.findIndex(label => this.actionEnabled(label));
       if (enabled >= 0) this.at = enabled;
     }
-    return v_flex().id("focus-actions").track_focus(this.handle).size_full().gap(8)
+    return v_flex().id("focus-actions").track_focus(this.handle).size_full().gap(16)
       .text_color(t.foreground).text_size(12)
       .on_key_down((event, cx) => {
         const key = event.key;
@@ -973,7 +974,7 @@ export default class FocusView extends View {
         } else return;
         cx.stop_propagation();
       })
-      .child(v_flex().id("focus-actions-card").flex_1().min_h(0).p(12).gap(4).rounded(6).bg(t.popover)
+      .child(v_flex().id("focus-actions-card").flex_1().min_h(0).p(12).gap(4).rounded(6).border_1().border_color(t.muted).bg(t.popover)
       .when(!!this.actionMenu, node => node.child(div().px(8).py(6).font_semibold().child(this.actionMenu === "tabs" ? "Tabs" : "Cell")))
       .when(!!this.movingCell, node => node.child(div().px(8).py(6).child("Move cell · Shift+h/j/k/l · Enter/Esc back")))
       .when(this.searching, node => node.child(div().h(30).px(8).bg(t.input)
