@@ -460,8 +460,6 @@ export default class FocusView extends View {
     const active = cell && this.activeCell()?.id === cell.id;
     const status = this.terminalStatus(selected?.terminal);
     const background = t.background;
-    // Native text has no letter-spacing API; an en space adds ~50% tracking.
-    const spacedTitle = Array.from(title).join("\u2002");
     const tabs = cell ? panelTabs(cell) : [];
     const indicatorWidth = tabs.length > 1 ? tabs.length * 7 + (tabs.length - 1) * 4 : 0;
     const indicators = h_flex().id("focus-tab-indicators").flex_none().w(indicatorWidth).items_center().gap(4)
@@ -474,9 +472,9 @@ export default class FocusView extends View {
       .child(h_flex().id("focus-cell-title-cluster").min_w(0).items_center().gap(6)
         .when(indicatorWidth > 0 && side === "right", node => node.child(indicators))
         .child(div().id("focus-cell-title").min_w(0).px(6).py(1).rounded(3).bg("#80808026").truncate()
-          .when(!this.headerHovered, node => node.font_weight(800))
+          .font_family("Noto Sans").font_weight(700)
           .text_size(11).text_color(active ? ACTIVE_BORDER.color : t.foreground).opacity(active ? 1 : 0.55)
-          .child(this.headerHovered ? sourceTitle : spacedTitle))
+          .child(this.headerHovered ? sourceTitle : title))
         .when(indicatorWidth > 0 && side === "left", node => node.child(indicators)));
     const controls = h_flex().id("focus-cell-controls").flex_none().items_center().gap(4).bg(background)
       .child(this.button("focus-replace", selected ? "Replace" : "+ Add", () => this.picker(p.cell)))
