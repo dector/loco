@@ -72,12 +72,7 @@ export default class FocusView extends View {
       cx.timer.after(0, () => { this.toolbarVisible = true; cx.notify(); });
     }
     if (this.options().role === "actions") {
-      this.searching = false;
-      this.input = InputState.new({ placeholder: "Search actions…" });
-      this.input.on("change", (_event, cx) => {
-        this.filter = this.input.value(); this.at = 0; cx.notify();
-      });
-      this.input.on("submit", () => this.chooseAction(this.actionEntries()[this.at]));
+      this.setActionMenu(null, cx);
       cx.timer.after(0, () => this.handle.focus());
     }
     if (this.options().role === "rename") {
@@ -671,17 +666,31 @@ export default class FocusView extends View {
   actionEnabled(label) {
     return !label?.startsWith("Focus on next") || this.pendingAttention().length > 0;
   }
+  setActionMenu(menu, cx) {
+    this.actionMenu = menu;
+    this.searching = false;
+    this.filter = "";
+    this.at = 0;
+    this.input = InputState.new({ placeholder: "Search actions…" });
+    this.input.on("change", (_event, cx) => {
+      this.filter = this.input.value(); this.at = 0; cx.notify();
+    });
+    this.input.on("submit", (_event, cx) => this.chooseAction(this.actionEntries()[this.at], cx));
+    this.handle.focus();
+    cx?.notify();
+  }
   actionEntries() {
-    // Attention always leads; Exit always ends the list.
-    return [`Focus on next (${this.pendingAttention().length})`, "New Tab", "Exit"]
+    // Attention always leads; Exit always ends the root list.
+    return (this.actionMenu === "tabs" ? ["New Tab"] : [`Focus on next (${this.pendingAttention().length})`, "Tabs", "Exit"])
       .filter(label => label.toLowerCase().includes(this.filter.toLowerCase()));
   }
-  chooseAction(label) {
+  chooseAction(label, cx) {
     if (!this.actionEnabled(label)) return;
     if (label?.startsWith("Focus on next")) {
       this.close();
       run(`${MOD}.focus-attention`);
-    } else if (label === "Exit") this.leave();
+    } else if (label === "Tabs") this.setActionMenu("tabs", cx);
+    else if (label === "Exit") this.leave();
     else if (label === "New Tab") {
       const cell = findCell(this.current(), this.options().cell) ?? this.activeCell() ?? findCell(this.current(), shared(CELL_KEY));
       if (!cell) return;
@@ -708,11 +717,14 @@ export default class FocusView extends View {
           this.leave();
         } else if (key === "escape") {
           if (this.searching) { this.searching = false; this.handle.focus(); cx.notify(); }
+          else if (this.actionMenu) this.setActionMenu(null, cx);
           else this.close();
-        } else if (!this.searching && key === "f") {
-          this.chooseAction("Focus on next");
-        } else if (!this.searching && key === "t") {
-          this.chooseAction("New Tab");
+        } else if (!this.searching && !this.actionMenu && key === "f") {
+          this.chooseAction("Focus on next", cx);
+        } else if (!this.searching && !this.actionMenu && key === "t") {
+          this.chooseAction("Tabs", cx);
+        } else if (!this.searching && this.actionMenu === "tabs" && key === "n") {
+          this.chooseAction("New Tab", cx);
         } else if (!this.searching && key === "/") {
           this.searching = true; this.input.focus(); cx.notify();
         } else if (key === "down" || key === "up" || (!this.searching && (key === "j" || key === "k"))) {
@@ -722,22 +734,23 @@ export default class FocusView extends View {
           }
           cx.notify();
         } else if (!this.searching && key === "enter") {
-          this.chooseAction(entries[this.at]);
+          this.chooseAction(entries[this.at], cx);
         } else return;
         cx.stop_propagation();
       })
+      .when(this.actionMenu === "tabs", node => node.child(div().px(8).py(6).font_semibold().child("Tabs")))
       .when(this.searching, node => node.child(div().h(30).px(8).bg(t.input)
         .child(Input.new(this.input).size_full().text_size(12).text_color(t.foreground))))
       .children(entries.map((label, index) => div().id(`focus-action-${index}`).px(8).py(6).rounded(4)
         .bg(index === this.at && this.actionEnabled(label) ? t.selected : t.popover)
         .text_color(this.actionEnabled(label) ? t.foreground : t.dim)
-        .when(this.actionEnabled(label), node => node.cursor_pointer().on_click(() => this.chooseAction(label)))
+        .when(this.actionEnabled(label), node => node.cursor_pointer().on_click((_event, cx) => this.chooseAction(label, cx)))
         .child(h_flex().items_center()
           .child(div().flex_1().child(label))
-          .child(div().text_color(this.actionEnabled(label) ? t.muted : t.dim).child(label === "Exit" ? "Ctrl+Q" : label === "New Tab" ? "T" : "F")))))
+          .child(div().text_color(this.actionEnabled(label) ? t.muted : t.dim).child(label === "Exit" ? "Ctrl+Q" : label === "Tabs" ? "T" : label === "New Tab" ? "N" : "F")))))
       .when(!entries.length, node => node.child(div().px(8).py(6).text_color(t.muted).child("No matching actions")))
       .child(div().px(8).py(6).text_size(10).text_color(t.dim)
-        .child(this.searching ? "Type to filter · Esc navigation" : "j/k navigate · / search · Enter select · Esc close"));
+        .child(this.searching ? "Type to filter · Esc navigation" : `j/k navigate · / search · Enter select · Esc ${this.actionMenu ? "back" : "close"}`));
   }
   renderGrid() {
     const t = this.colors();

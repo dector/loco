@@ -163,7 +163,7 @@ test('Exit is last and leaves Focus View via click or search submit', () => {
   for (const method of ['click', 'submit']) {
     const h = harness('actions');
     h.state.shared.set('focus-view.return-layout', 'terminals');
-    assert.deepEqual(h.view.actionEntries(), ['Focus on next (0)', 'New Tab', 'Exit']);
+    assert.deepEqual(h.view.actionEntries(), ['Focus on next (0)', 'Tabs', 'Exit']);
     assert.equal(h.view.actionEntries().at(-1), 'Exit');
     if (method === 'click') h.click('focus-action-2');
     else { h.view.at = 2; h.input.handlers.submit({}, h.cx); }
@@ -172,13 +172,17 @@ test('Exit is last and leaves Focus View via click or search submit', () => {
   }
 });
 
-test('New Tab appends to the current cell via click and T, but not while searching', () => {
+test('Tabs submenu opens with T or click; New Tab uses N or click', () => {
   for (const method of ['click', 'key']) {
     const tree = model.createLayout(2, 1, [select(1), select(2)]);
     const h = harness('actions', tree);
     const id = h.state.props.cell;
     if (method === 'click') h.click('focus-action-1');
     else h.view.renderActions().events.on_key_down({ key: 't' }, h.cx);
+    assert.deepEqual(h.view.actionEntries(), ['New Tab']);
+    assert.deepEqual(h.state.closed, []);
+    if (method === 'click') h.click('focus-action-0');
+    else h.view.renderActions().events.on_key_down({ key: 'n' }, h.cx);
     const cell = model.findCell(h.state.tree, id);
     assert.deepEqual(model.panelTabs(cell), [select(1), null]);
     assert.equal(model.activeTab(cell), 1);
@@ -188,8 +192,22 @@ test('New Tab appends to the current cell via click and T, but not while searchi
     assert.deepEqual(h.state.closed, ['dialog']);
   }
   const h = harness('actions');
+  const key = value => h.view.renderActions().events.on_key_down({ key: value }, h.cx);
+  key('n');
+  assert.equal(h.state.overlays.length, 0);
   h.view.searching = true;
-  h.view.renderActions().events.on_key_down({ key: 't' }, h.cx);
+  key('t');
+  assert.equal(h.view.actionMenu, null);
+  h.view.searching = false;
+  key('t');
+  key('/');
+  key('n');
+  assert.equal(h.state.overlays.length, 0);
+  key('escape');
+  assert.equal(h.view.actionMenu, 'tabs');
+  key('escape');
+  assert.equal(h.view.actionMenu, null);
+  assert.deepEqual(h.state.closed, []);
   assert.deepEqual(h.state.calls, []);
 });
 
