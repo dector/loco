@@ -78,12 +78,14 @@ test('panel footer uses native animated status and updates with the active termi
   assert.equal(spinner._node.asset, 'mods/workspace-chrome/spinner.svg');
   assert.equal(spinner.styles.spin, 900);
   assert.equal(byId(footer, 'focus-panel-status').styles.tooltip, 'Working');
-  for (const [status, label] of [['blocked', 'Needs you'], ['done', 'Done'], ['idle', 'Idle']]) {
+  for (const [status, label] of [['blocked', 'Needs you'], ['done', 'Done']]) {
     h.state.agents[0].status = status;
     footer = h.view.renderCell();
     assert.equal(byId(footer, 'focus-panel-status').styles.tooltip, label);
     assert.equal(byId(footer, 'focus-status-spinner'), null);
   }
+  h.state.agents[0].status = 'idle';
+  assert.equal(byId(h.view.renderCell(), 'focus-panel-status'), null, 'idle tabs have no activity indicator');
   h.state.agents[0].status = 'working';
   h.state.tree = model.addTab(h.state.tree, model.cells(tree)[0].id, select(2));
   assert.equal(byId(h.view.renderCell(), 'focus-panel-status'), null, 'background tab status is not the active terminal status');
@@ -99,6 +101,9 @@ test('fullscreen footer shows terminal status but overview has no misleading sin
     props: { role: 'zoom-footer', terminal: 't1' }, agents: [{ address: 't1', status: 'working' }],
   });
   assert.ok(byId(h.view.renderZoomFooter(), 'focus-status-spinner'));
+  h.state.agents[0].status = 'idle';
+  assert.equal(byId(h.view.renderZoomFooter(), 'focus-panel-status'), null);
+  h.state.agents[0].status = 'working';
   h.state.props.mode = 'overview';
   assert.equal(byId(h.view.renderZoomFooter(), 'focus-panel-status'), null);
 });
@@ -286,6 +291,8 @@ test('dots precede the inward-facing title and status has an independent center 
 test('title side follows weighted horizontal position, including nested splits', () => {
   let tree = model.createLayout(2, 1, [select(1), select(2)]);
   let [left, right] = model.cells(tree);
+  tree = model.switchTab(model.addTab(tree, left.id, null), left.id, -1);
+  tree = model.switchTab(model.addTab(tree, right.id, null), right.id, -1);
   assert.equal(model.titleSide(tree, left.id), 'right');
   assert.equal(model.titleSide(tree, right.id), 'left');
   for (const [cell, side] of [[left, 'right'], [right, 'left']]) {
@@ -293,6 +300,8 @@ test('title side follows weighted horizontal position, including nested splits',
     const footer = h.view.renderCell();
     assert.ok(byId(byId(footer, `focus-footer-${side}`), 'focus-cell-title'));
     assert.ok(byId(byId(footer, 'focus-footer-center'), 'focus-status-spinner'));
+    assert.deepEqual(byId(footer, 'focus-cell-title-cluster')._node.children.map(child => child._node.id),
+      side === 'left' ? ['focus-cell-title', 'focus-tab-indicators'] : ['focus-tab-indicators', 'focus-cell-title']);
     h.view.headerHovered = true;
     const hovered = h.view.renderCell();
     assert.ok(byId(byId(hovered, `focus-footer-${side === 'left' ? 'right' : 'left'}`), 'focus-cell-controls'));

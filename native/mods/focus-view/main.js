@@ -363,7 +363,7 @@ export default class FocusView extends View {
     const status = this.options().mode === "overview" ? null : this.terminalStatus(this.options().terminal);
     return h_flex().id("focus-zoom-footer").size_full().min_w(0).items_center().gap(10).px(8)
       .bg(this.colors().background).text_color(this.colors().foreground).text_size(11)
-      .when(Boolean(status), node => node.child(this.statusMark(status)))
+      .when(Boolean(status) && status !== "idle", node => node.child(this.statusMark(status)))
       .child(div().flex_1().truncate().child(this.options().title || this.options().terminal || "Panel"))
       .child(this.button("focus-zoom-restore", this.options().mode === "overview" ? "Restore · Ctrl+Alt+." : "Restore · Ctrl+Alt+F", (_event, cx) =>
         this.attempt(() => this.restoreZoom(this.options().overlay), cx)));
@@ -464,18 +464,20 @@ export default class FocusView extends View {
     const spacedTitle = Array.from(title).join("\u2002");
     const tabs = cell ? panelTabs(cell) : [];
     const indicatorWidth = tabs.length > 1 ? tabs.length * 7 + (tabs.length - 1) * 4 : 0;
+    const indicators = h_flex().id("focus-tab-indicators").flex_none().w(indicatorWidth).items_center().gap(4)
+      .children(tabs.map((_tab, index) => div().id(`focus-tab-${index}`).w(7).flex_none().text_center().text_size(7)
+        .text_color(active ? ACTIVE_BORDER.color : t.foreground).opacity(active ? 1 : 0.55)
+        .cursor_pointer().on_mouse_down("left", (_event, cx) => cx.stop_propagation())
+        .on_click(() => this.cycleTab(index - activeTab(cell), p.cell))
+        .child(index === activeTab(cell) ? "●" : "○")));
     const titleGroup = h_flex().id("focus-cell-title-wrap").min_w(0).px(6)
       .child(h_flex().id("focus-cell-title-cluster").min_w(0).items_center().gap(6)
-        .when(indicatorWidth > 0, node => node.child(h_flex().id("focus-tab-indicators").flex_none().w(indicatorWidth).items_center().gap(4)
-          .children(tabs.map((_tab, index) => div().id(`focus-tab-${index}`).w(7).flex_none().text_center().text_size(7)
-            .text_color(active ? ACTIVE_BORDER.color : t.foreground).opacity(active ? 1 : 0.55)
-            .cursor_pointer().on_mouse_down("left", (_event, cx) => cx.stop_propagation())
-            .on_click(() => this.cycleTab(index - activeTab(cell), p.cell))
-            .child(index === activeTab(cell) ? "●" : "○")))))
+        .when(indicatorWidth > 0 && side === "right", node => node.child(indicators))
         .child(div().id("focus-cell-title").min_w(0).px(6).py(1).rounded(3).bg("#80808026").truncate()
           .when(!this.headerHovered, node => node.font_weight(800))
           .text_size(11).text_color(active ? ACTIVE_BORDER.color : t.foreground).opacity(active ? 1 : 0.55)
-          .child(this.headerHovered ? sourceTitle : spacedTitle)));
+          .child(this.headerHovered ? sourceTitle : spacedTitle))
+        .when(indicatorWidth > 0 && side === "left", node => node.child(indicators)));
     const controls = h_flex().id("focus-cell-controls").flex_none().items_center().gap(4).bg(background)
       .child(this.button("focus-replace", selected ? "Replace" : "+ Add", () => this.picker(p.cell)))
       .child(this.button("focus-split-x", "↔", (_event, cx) => this.change(tree => splitCell(tree, p.cell, "right"), cx), count < MAX_CELLS))
@@ -492,7 +494,7 @@ export default class FocusView extends View {
       .child(h_flex().items_center().min_w(0).w_full().h_full()
         .child(lane("left", side === "left"))
         .child(h_flex().id("focus-footer-center").flex_none().items_center().justify_center()
-          .when(Boolean(status), node => node.child(this.statusMark(status))))
+          .when(Boolean(status) && status !== "idle", node => node.child(this.statusMark(status))))
         .child(lane("right", side === "right")))
       .when(Boolean(this.error), node => node.child(this.errorLine()));
   }
