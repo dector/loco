@@ -29,6 +29,11 @@ class InstallerTests(unittest.TestCase):
         self.assertTrue((mod / "main.js").exists())
         layout = json.loads((self.home / "layouts/focus-view.json").read_text())
         self.assertEqual(layout["id"], "herdr-focus-root")
+        for row in layout["children"][1]["children"]:
+            for cell in row["children"]:
+                body, header = cell["children"]
+                self.assertEqual(body["id"], cell["id"] + "-body")
+                self.assertEqual(header["content"]["props"]["role"], "cell")
         self.assertFalse((self.home / "settings.json").exists())
         (mod / "main.js").write_text("// previous code\n")
         result = self.run_install("--skip-check")
@@ -142,7 +147,7 @@ class InstallerTests(unittest.TestCase):
         cell.pop("focus")
         cell["border"]["width"] = 1
         cell["size"] = {"weight": 3}
-        cell["children"][0]["content"]["props"]["selection"] = {"terminal": "t42"}
+        cell["children"][1]["content"]["props"]["selection"] = {"terminal": "t42"}
         original = json.dumps(saved)
         path.write_text(original)
         result = self.run_install("--skip-check", "--update")
@@ -157,6 +162,37 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(updated, expected)
         backups = list((self.home / "focus-view-backups").glob("*/focus-view.json"))
         self.assertEqual(backups[0].read_text(), original)
+
+    def test_update_moves_legacy_headers_without_losing_saved_cell_data(self):
+        self.assertEqual(self.run_install("--skip-check").returncode, 0)
+        path = self.home / "layouts/focus-view.json"
+        saved = json.loads(path.read_text())
+        row = saved["children"][1]["children"][0]
+        row["size"] = {"weight": 7}
+        cell = row["children"][0]
+        cell["size"] = {"weight": 3}
+        body, header = cell["children"]
+        header["size"] = {"px": 42}
+        header["content"]["props"].update({"name": "My terminal", "selection": {"terminal": "t42"}})
+        body["content"] = {"terminal": "t42"}
+        body["size"] = {"weight": 5}
+        # Borders are already current: reordering must itself trigger a save.
+        cell["children"] = [header, body]
+        original = json.dumps(saved)
+        path.write_text(original)
+        expected = json.loads(original)
+        expected["children"][1]["children"][0]["children"][0]["children"].reverse()
+        result = self.run_install("--skip-check", "--update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(path.read_text()), expected)
+        backups = list((self.home / "focus-view-backups").glob("*/focus-view.json"))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(backups[0].read_text(), original)
+        installed = path.read_text()
+        result = self.run_install("--skip-check", "--update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(path.read_text(), installed)
+        self.assertEqual(list((self.home / "focus-view-backups").glob("*/focus-view.json")), backups)
 
     def test_shortcut_refuses_conflicts_or_missing_defaults_before_install(self):
         result = self.run_install("--skip-check", "--shortcut")

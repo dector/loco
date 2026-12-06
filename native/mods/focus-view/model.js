@@ -32,8 +32,8 @@ export function newCell(value = null) {
   return {
     id, type: 'column', resizable: false, border: { width: 2, color: 'border' }, focus: { border: { width: 2, color: 'accent' } },
     children: [
-      { id: `${id}-header`, type: 'block', size: { px: 36 }, content: { mod: MOD, props: { role: 'cell', cell: id, selection: chosen } } },
       { id: `${id}-body`, type: 'block', content: chosen ? { terminal: chosen.terminal } : { mod: MOD, props: { role: 'empty', cell: id } } },
+      { id: `${id}-header`, type: 'block', size: { px: 36 }, content: { mod: MOD, props: { role: 'cell', cell: id, selection: chosen } } },
     ],
   };
 }
@@ -48,7 +48,11 @@ export function cells(layout) {
   return result;
 }
 export function findCell(layout, id) { return cells(layout).find(cell => cell.id === id); }
-export function selection(cell) { return cell?.children?.[0]?.content?.props?.selection ?? null; }
+function cellHeader(cell) {
+  return cell?.children?.find(child => child.type === 'block' && child.content?.mod === MOD &&
+    child.content?.props?.role === 'cell' && child.content.props.cell === cell.id);
+}
+export function selection(cell) { return cellHeader(cell)?.content.props.selection ?? null; }
 function dimensions(columns, rows) {
   if (![columns, rows].every(n => Number.isInteger(n) && n >= 1 && n <= 4)) throw new Error('Grid columns and rows must be integers from 1 to 4');
 }
@@ -85,8 +89,9 @@ export function assertFocus(layout) {
     if (isCell(node)) {
       if (inCell || node.children?.length !== 2) fail('malformed cell');
       count++;
-      const [header, body] = node.children;
+      const [body, header] = node.children;
       if (header.type !== 'block' || header.size?.px !== 36 || header.content?.mod !== MOD || header.content?.props?.role !== 'cell' || header.content.props.cell !== node.id || !Object.hasOwn(header.content.props, 'selection')) fail('malformed cell header');
+      if (Object.hasOwn(header.content.props, 'name') && (typeof header.content.props.name !== 'string' || !header.content.props.name.trim() || header.content.props.name !== header.content.props.name.trim())) fail('invalid cell name');
       const value = normalizeSelection(header.content.props.selection);
       if (value) {
         if (seen.has(value.terminal)) fail(`duplicate terminal ${value.terminal}; a terminal can appear only once`);
@@ -107,7 +112,8 @@ export function assertFocus(layout) {
 }
 // Native remove_slot() deliberately leaves authored containers intact when a
 // terminal ends. Repair only our own recognizable cells, then validate strictly.
-// This also upgrades the older resizable-header format without rebuilding sizes.
+// This also moves legacy top headers below the body and upgrades the older
+// resizable-header format without rebuilding split sizes or changing cell IDs.
 export function normalizeLayout(layout) {
   const result = clone(layout);
   if (!result || result.id !== ROOT || result.title !== 'Focus view' || result.type !== 'column') {
@@ -115,7 +121,7 @@ export function normalizeLayout(layout) {
   }
   if (result.resizable === true || result.resizable === undefined) result.resizable = false;
   for (const cell of cells(result)) {
-    const header = cell.children?.[0];
+    const header = cellHeader(cell);
     const owned = header?.type === 'block' && header.content?.mod === MOD &&
       header.content?.props?.role === 'cell' && header.content.props.cell === cell.id &&
       Object.hasOwn(header.content.props, 'selection');
@@ -130,7 +136,9 @@ export function normalizeLayout(layout) {
     if (cell.children.length === 1) {
       normalizeSelection(header.content.props.selection);
       header.content.props.selection = null;
-      cell.children.push({ id: `${cell.id}-body`, type: 'block', content: { mod: MOD, props: { role: 'empty', cell: cell.id } } });
+      cell.children.unshift({ id: `${cell.id}-body`, type: 'block', content: { mod: MOD, props: { role: 'empty', cell: cell.id } } });
+    } else if (cell.children.length === 2 && cell.children[0] === header) {
+      cell.children.reverse();
     }
   }
   return assertFocus(result);
@@ -187,8 +195,18 @@ export function assignCell(layout, id, value) {
   const result = editable(layout, id);
   const cell = findCell(result, id);
   const chosen = normalizeSelection(value);
-  cell.children[0].content.props.selection = chosen;
-  cell.children[1].content = chosen ? { terminal: chosen.terminal } : { mod: MOD, props: { role: 'empty', cell: id } };
+  cellHeader(cell).content.props.selection = chosen;
+  cell.children[0].content = chosen ? { terminal: chosen.terminal } : { mod: MOD, props: { role: 'empty', cell: id } };
+  return finish(result);
+}
+// Names belong only to this focus cell, never to its source tab or terminal.
+export function renameCell(layout, id, name) {
+  const result = editable(layout, id);
+  if (typeof name !== 'string') throw new Error('Cell name must be a string');
+  const props = cellHeader(findCell(result, id)).content.props;
+  const trimmed = name.trim();
+  if (trimmed) props.name = trimmed;
+  else delete props.name;
   return finish(result);
 }
 export function splitCell(layout, id, direction) {

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { MOD, ROOT, MAX_CELLS, newCell, createLayout, cells, findCell, selection, splitCell, removeCell, assignCell, reshape, addCell, assertFocus, normalizeLayout, catalog } from '../native/mods/focus-view/model.js';
+import { MOD, ROOT, MAX_CELLS, newCell, createLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, assertFocus, normalizeLayout, catalog } from '../native/mods/focus-view/model.js';
 
 const chosen = n => ({ terminal: `machine/t${n}`, tabId: `tab${n}`, tabName: `Work ${n}`, spaceName: 'Project', machine: 'machine' });
 const addresses = layout => cells(layout).map(selection).filter(Boolean).map(s => s.terminal);
@@ -28,15 +28,15 @@ function safety(layout) {
   for (const cell of cells(layout)) {
     assert.equal(cell.type, 'column');
     assert.ok(cell.id.startsWith('fv-cell-'));
-    assert.deepEqual(cell.children[0].size, { px: 36 });
-    assert.equal(cell.children[0].content.mod, MOD);
-    assert.equal(cell.children[0].content.props.cell, cell.id);
-    assert.deepEqual(cell.children[1].content, selection(cell) ? { terminal: selection(cell).terminal } : { mod: MOD, props: { role: 'empty', cell: cell.id } });
+    assert.deepEqual(cell.children[1].size, { px: 36 });
+    assert.equal(cell.children[1].content.mod, MOD);
+    assert.equal(cell.children[1].content.props.cell, cell.id);
+    assert.deepEqual(cell.children[0].content, selection(cell) ? { terminal: selection(cell).terminal } : { mod: MOD, props: { role: 'empty', cell: cell.id } });
   }
 }
 
-test('shipped layout matches the native model and keeps toolbar/header dividers fixed', () => {
-  const layout = JSON.parse(readFileSync(new URL('../native/layouts/focus-view.json', import.meta.url), 'utf8'));
+test('shipped layout normalizes to the native model and keeps toolbar/header dividers fixed', () => {
+  const layout = normalizeLayout(JSON.parse(readFileSync(new URL('../native/layouts/focus-view.json', import.meta.url), 'utf8')));
   safety(layout);
   assert.equal(layout.resizable, false);
   assert.ok(cells(layout).every(cell => cell.resizable === false));
@@ -47,15 +47,15 @@ test('native terminal-body removal is recovered without losing the cell, sibling
   const cell = cells(source)[0];
   cell.size = { weight: 3 }; cell.min = 90;
   source.children[1].children[0].size = { px: 350 };
-  const headerId = cell.children[0].id;
+  const headerId = cell.children[1].id;
   // Exactly what native remove_slot(bodyId) does: keep the authored container.
-  cell.children.splice(1, 1);
+  cell.children.splice(0, 1);
   const before = JSON.stringify(source);
   assert.throws(() => assertFocus(source), /malformed cell/);
   const recovered = normalizeLayout(freeze(source));
   const fixed = findCell(recovered, cell.id);
-  assert.equal(fixed.children[0].id, headerId);
-  assert.equal(fixed.children[1].id, `${cell.id}-body`);
+  assert.equal(fixed.children[1].id, headerId);
+  assert.equal(fixed.children[0].id, `${cell.id}-body`);
   assert.equal(selection(fixed), null);
   assert.deepEqual(fixed.size, { weight: 3 });
   assert.equal(fixed.min, 90);
@@ -70,10 +70,13 @@ test('native terminal-body removal is recovered without losing the cell, sibling
   ]) assert.doesNotThrow(() => safety(operation(source)));
 });
 
-test('legacy saved layouts upgrade only fixed-header flags while keeping assignments and divider sizes', () => {
+test('legacy saved layouts move headers below bodies while keeping assignments and divider sizes', () => {
   const old = createLayout(2, 2, [chosen(1), chosen(2)]);
   old.resizable = true;
-  for (const cell of cells(old)) cell.resizable = true;
+  for (const cell of cells(old)) {
+    cell.resizable = true;
+    cell.children.reverse();
+  }
   cells(old)[0].children[0].size = { px: 58 };
   cells(old)[0].size = { weight: 7 };
   old.children[1].children[0].size = { px: 290 };
@@ -89,10 +92,75 @@ test('legacy saved layouts upgrade only fixed-header flags while keeping assignm
   assert.doesNotThrow(() => addCell(old));
 });
 
+test('selection supports both header positions and header-only cells without mutation', () => {
+  const cell = newCell(chosen(1));
+  assert.deepEqual(selection(freeze(cell)), chosen(1));
+  const legacy = { ...cell, children: [...cell.children].reverse() };
+  assert.deepEqual(selection(freeze(legacy)), chosen(1));
+  assert.deepEqual(selection({ ...cell, children: [cell.children[1]] }), chosen(1));
+  assert.equal(selection({ ...cell, children: [cell.children[0]] }), null);
+  assert.equal(selection(null), null);
+});
+
+test('fixed-header legacy order migrates and named header-only cells repair idempotently', () => {
+  for (const legacy of [false, true]) {
+    let source = createLayout(1, 1, [chosen(1)]);
+    const id = cells(source)[0].id;
+    source = renameCell(source, id, 'Persistent name');
+    const cell = findCell(source, id);
+    if (legacy) cell.children.reverse();
+    const migrated = normalizeLayout(freeze(source));
+    safety(migrated);
+    assert.deepEqual(selection(findCell(migrated, id)), chosen(1));
+    const damaged = JSON.parse(JSON.stringify(source));
+    findCell(damaged, id).children = findCell(damaged, id).children.filter(child => child.content.mod === MOD);
+    const repaired = normalizeLayout(freeze(damaged));
+    safety(repaired);
+    assert.equal(selection(findCell(repaired, id)), null);
+    assert.equal(findCell(repaired, id).children[1].content.props.name, 'Persistent name');
+    assert.deepEqual(normalizeLayout(repaired), repaired);
+  }
+});
+
+test('cell names are trimmed, focus-only, immutable and reset by empty input', () => {
+  const source = freeze(createLayout(1, 1, [chosen(1)]));
+  const id = cells(source)[0].id;
+  const named = renameCell(source, id, '  My console \n ');
+  const props = findCell(named, id).children[1].content.props;
+  assert.equal(props.name, 'My console');
+  assert.equal(findCell(source, id).children[1].content.props.name, undefined);
+  assert.deepEqual(selection(findCell(named, id)), chosen(1));
+  assert.deepEqual(findCell(named, id).children[0].content, { terminal: chosen(1).terminal });
+  for (const blank of ['', ' \n\t ']) {
+    const reset = renameCell(freeze(named), id, blank);
+    assert.equal(Object.hasOwn(findCell(reset, id).children[1].content.props, 'name'), false);
+    safety(reset);
+  }
+  assert.throws(() => renameCell(source, id, null), /string/);
+});
+
+test('cell names survive assignments, clearing, splits, reshape, add and last-cell removal', () => {
+  let layout = createLayout(1, 1, [chosen(1)]);
+  const id = cells(layout)[0].id;
+  layout = freeze(renameCell(layout, id, 'Custom'));
+  for (const operation of [
+    tree => assignCell(tree, id, chosen(2)), tree => assignCell(tree, id, null),
+    tree => splitCell(tree, id, 'right'), tree => reshape(tree, 2, 2),
+    tree => removeCell(tree, id), addCell,
+  ]) {
+    const result = operation(layout);
+    assert.equal(findCell(result, id).children[1].content.props.name, 'Custom');
+    for (const cell of cells(result).filter(cell => cell.id !== id)) {
+      assert.equal(cell.children[1].content.props.name, undefined);
+    }
+    safety(result);
+  }
+});
+
 test('recovery does not paper over unrelated layout corruption', () => {
   const damaged = createLayout(1, 1, [chosen(1)]);
   const cell = cells(damaged)[0];
-  cell.children.splice(1, 1);
+  cell.children.splice(0, 1);
   cell.children[0].content.mod = 'another-mod';
   assert.throws(() => normalizeLayout(damaged));
   assert.throws(() => normalizeLayout({ id: 'another-layout' }), /Invalid focus layout/);
@@ -230,7 +298,7 @@ test('validation, missing IDs and max capacity fail without mutating input', () 
   assert.equal(cells(full).length, MAX_CELLS);
   assert.throws(() => addCell(full), /at most 16/);
   assert.throws(() => splitCell(full, cells(full)[0].id, 'right'), /at most 16/);
-  for (const op of [removeCell, assignCell, splitCell]) assert.throws(() => op(full, 'missing', null), /not found/);
+  for (const op of [removeCell, assignCell, splitCell, renameCell]) assert.throws(() => op(full, 'missing', null), /not found/);
   assert.throws(() => splitCell(createLayout(), cells(full)[0].id, 'diagonal'), /not found/);
   const malformed = createLayout();
   malformed.id = 'other';

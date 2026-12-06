@@ -40,7 +40,7 @@ function harness(role, tree = model.createLayout(), overrides = {}) {
   const input = { handlers: {}, text: '', on(name, callback) { this.handlers[name] = callback; }, value() { return this.text; }, focus() {} };
   const imports = {
     View: class {}, div: element, h_flex: element, v_flex: element,
-    Input: { new: element }, InputState: { new: () => input },
+    Input: { new: element }, InputState: { new: options => { input.text = options?.value ?? ''; return input; } },
     nextCommand: () => new Promise(resolve => state.commandWaiters.push(resolve)),
     theme: () => state.theme ?? {}, props: () => state.props, layout: () => state.tree,
     terminalRows: (terminal, from, count) => {
@@ -144,6 +144,49 @@ test('cell header follows actual terminal focus and clicking its title focuses t
   assert.deepEqual(h.state.calls.at(-1), { command: 'pane.focus', args: { terminal: 't1' } });
 });
 
+test('panel footer hides controls until hovered and keeps the title visible', () => {
+  const h = harness('cell', model.createLayout(1, 1, [select(1)]));
+  assert.ok(byId(h.view.render(), 'focus-cell-title'));
+  assert.equal(byId(h.view.render(), 'focus-cell-controls'), null);
+  byId(h.view.render(), 'focus-cell-header').events.on_hover(true, h.cx);
+  assert.ok(byId(h.view.render(), 'focus-cell-controls'));
+  assert.ok(byId(h.view.render(), 'focus-cell-title'));
+  byId(h.view.render(), 'focus-cell-header').events.on_hover(false, h.cx);
+  assert.equal(byId(h.view.render(), 'focus-cell-controls'), null);
+});
+
+test('Rename opens a panel-only dialog and save/Enter update its displayed name', () => {
+  const tree = model.createLayout(1, 1, [select(1)]);
+  const menu = harness('cell-menu', tree);
+  menu.click('focus-rename');
+  assert.deepEqual(menu.state.overlays[0].props, { role: 'rename', cell: menu.state.props.cell });
+  const h = harness('rename', tree);
+  h.input.text = '  Build agent  ';
+  h.click('focus-rename-save');
+  assert.deepEqual(h.state.calls.map(call => call.command), ['layout.set']);
+  assert.equal(model.selection(model.cells(h.state.tree)[0]).terminal, 't1');
+  h.state.props.role = 'cell';
+  assert.deepEqual(byId(h.view.render(), 'focus-cell-title')._node.children, ['Build agent']);
+  const reopened = harness('rename', h.state.tree);
+  assert.equal(reopened.input.text, 'Build agent');
+  reopened.input.text = '';
+  reopened.input.handlers.submit({}, reopened.cx);
+  reopened.state.props.role = 'cell';
+  assert.match(byId(reopened.view.render(), 'focus-cell-title')._node.children[0], /Project \/ Tab 1/);
+  const canceled = harness('rename', h.state.tree);
+  canceled.input.text = 'discard';
+  canceled.click('focus-rename-cancel');
+  assert.equal(canceled.state.calls.length, 0);
+  assert.deepEqual(canceled.state.closed, ['dialog']);
+  const stale = harness('rename', h.state.tree);
+  stale.state.props.cell = 'deleted-cell';
+  stale.input.text = 'cannot save';
+  stale.click('focus-rename-save');
+  assert.match(stale.view.error, /not found/);
+  assert.equal(stale.state.calls.length, 0);
+  assert.equal(stale.state.closed.length, 0);
+});
+
 test('shortcut leave command returns to previous layout and ignores stale toolbar commands', async () => {
   const h = harness('toolbar');
   h.state.shared.set('focus-view.return-layout', 'terminals');
@@ -170,6 +213,7 @@ test('native empty cell opens the actual cross-space picker', () => {
 });
 test('native controls split and remove layout cells without issuing terminal lifecycle commands', () => {
   const h = harness('cell', model.createLayout(1, 1, [select(1)]));
+  byId(h.view.render(), 'focus-cell-header').events.on_hover(true, h.cx);
   h.click('focus-split-x');
   assert.equal(model.cells(h.state.tree).length, 2);
   h.state.props.role = 'cell-menu'; h.click('focus-clear');
@@ -235,15 +279,27 @@ test('focus-driven renders update enclosing borders without polling or redundant
   assert.ok(model.cells(h.state.tree).every(cell => cell.focus.border.color === 'accent'));
 });
 
+test('toolbar migrates saved top headers even when border colors already match', () => {
+  const tree = model.createLayout(1, 1, [select(1)]);
+  model.cells(tree)[0].children.reverse();
+  const h = harness('toolbar', tree);
+  h.view.render();
+  assert.equal(model.cells(h.state.tree)[0].children[1].content.props.role, 'cell');
+  const writes = h.state.calls.filter(call => call.command === 'layout.set').length;
+  h.view.render();
+  assert.equal(h.state.calls.filter(call => call.command === 'layout.set').length, writes);
+});
+
 test('native terminal closure is normalized on the next explicit edit', () => {
   const h = harness('toolbar', model.createLayout(2, 1, [select(1), select(2)]));
   const first = model.cells(h.state.tree)[0];
-  first.children.splice(1, 1); // Native confirmed-closed remove_slot(bodyId).
+  first.children.splice(0, 1); // Native confirmed-closed remove_slot(bodyId).
   assert.equal(h.state.timers.length, 0);
   assert.equal(model.selection(model.findCell(h.view.current(), first.id)), null);
   assert.equal(model.cells(h.state.tree).length, 2);
   assert.equal(h.state.calls.length, 0);
   h.state.props.role = 'cell';
+  byId(h.view.render(), 'focus-cell-header').events.on_hover(true, h.cx);
   h.click('focus-replace');
   assert.equal(h.state.overlays.at(-1).props.cell, first.id);
   h.click('focus-split-x');

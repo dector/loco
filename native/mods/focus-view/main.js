@@ -1,7 +1,7 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { theme, props, layout, layouts, spaces, panes, terminals, run, shared, setShared, openOverlay, closeOverlay, checking, focused, terminalRows, nextCommand, window as appWindow } from "herdr";
-import { MOD, ROOT, MAX_CELLS, normalizeLayout, cells, findCell, selection, splitCell, removeCell, assignCell, reshape, addCell, catalog, directionalTerminal } from "./model.js";
+import { MOD, ROOT, MAX_CELLS, normalizeLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, catalog, directionalTerminal } from "./model.js";
 
 // Native GPUI only. Cells attach existing terminal sessions; no sessions are spawned,
 // moved, killed, or relabelled by this mod.
@@ -39,6 +39,13 @@ export default class FocusView extends View {
           else if (command.startsWith("go:")) this.navigate(command.slice(3));
         }
       });
+    }
+    if (this.options().role === "rename") {
+      const cell = findCell(this.current(), this.options().cell);
+      const header = cell?.children.find(child => child.content?.props?.role === "cell");
+      this.input = InputState.new({ placeholder: "Panel name", value: header?.content.props.name ?? "" });
+      this.input.on("submit", (_event, cx) => this.rename(cx));
+      this.input.focus();
     }
     if (this.options().role === "picker") {
       this.input = InputState.new({ placeholder: "Search every space, tab, terminal, or folder…" });
@@ -146,7 +153,7 @@ export default class FocusView extends View {
     if (original?.id !== ROOT) return;
     const terminal = focused()?.terminal;
     const color = cell => terminal && selection(cell)?.terminal === terminal ? "accent" : "border";
-    if (!cells(original).some(cell => cell.border?.color !== color(cell))) return;
+    if (!cells(original).some(cell => cell.border?.color !== color(cell) || cell.children?.[0]?.content?.props?.role === "cell")) return;
     this.attempt(() => {
       const next = normalizeLayout(original);
       for (const cell of cells(next)) cell.border = { width: 2, color: color(cell) };
@@ -181,17 +188,20 @@ export default class FocusView extends View {
     const tabId = sourcePane?.tab ?? selected?.tabId;
     const sourceSpace = selected && spaces().find(space => space.tabs.some(tab => tab.id === tabId));
     const sourceTab = sourceSpace?.tabs.find(tab => tab.id === tabId);
-    const title = selected ? `${sourceSpace?.name ?? selected.spaceName} / ${sourceTab?.name ?? selected.tabName} · ${selected.terminal}${live ? "" : " · unavailable"}` : "Empty cell";
+    const header = cell?.children.find(child => child.content?.props?.role === "cell");
+    const title = header?.content.props.name || (selected ? `${sourceSpace?.name ?? selected.spaceName} / ${sourceTab?.name ?? selected.tabName} · ${selected.terminal}${live ? "" : " · unavailable"}` : "Empty cell");
     return v_flex().id("focus-cell-header").size_full().min_w(0).bg(t.chrome).px(6).justify_center()
-      .border_b_2().border_color(active ? t.accent : t.border)
+      .border_t_2().border_color(active ? t.accent : t.border)
+      .on_hover((hovered, cx) => { this.headerHovered = hovered; cx.notify(); })
       .on_mouse_down("left", () => { if (selected) run("pane.focus", { terminal: selected.terminal }); })
-      .child(h_flex().items_center().gap(4).min_w(0)
-        .when(active, node => node.child(div().id("focus-cell-active").text_size(10).text_color(t.accent).child("●")))
-        .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(selected ? t.foreground : t.dim).child(title))
-        .child(this.button("focus-replace", selected ? "Replace" : "+ Add", () => this.picker(p.cell)))
-        .child(this.button("focus-split-x", "↔", (_event, cx) => this.change(tree => splitCell(tree, p.cell, "right"), cx), count < MAX_CELLS))
-        .child(this.button("focus-split-y", "↕", (_event, cx) => this.change(tree => splitCell(tree, p.cell, "down"), cx), count < MAX_CELLS))
-        .child(this.button("focus-cell-menu", "…", () => openOverlay({ mod: MOD, props: { role: "cell-menu", cell: p.cell }, width: 490, height: 330 }))))
+      .child(h_flex().relative().items_center().justify_center().min_w(0).w_full().h_full()
+        .when(active, node => node.child(div().absolute().left(0).id("focus-cell-active").text_size(10).text_color(t.accent).child("●")))
+        .child(div().id("focus-cell-title").flex_1().min_w(0).px(14).truncate().text_center().font_bold().text_size(11).text_color(selected ? t.foreground : t.dim).child(title))
+        .when(Boolean(this.headerHovered), node => node.child(h_flex().id("focus-cell-controls").absolute().right(0).items_center().gap(4).bg(t.chrome)
+          .child(this.button("focus-replace", selected ? "Replace" : "+ Add", () => this.picker(p.cell)))
+          .child(this.button("focus-split-x", "↔", (_event, cx) => this.change(tree => splitCell(tree, p.cell, "right"), cx), count < MAX_CELLS))
+          .child(this.button("focus-split-y", "↕", (_event, cx) => this.change(tree => splitCell(tree, p.cell, "down"), cx), count < MAX_CELLS))
+          .child(this.button("focus-cell-menu", "…", () => openOverlay({ mod: MOD, props: { role: "cell-menu", cell: p.cell }, width: 490, height: 380 }))))))
       .when(Boolean(this.error), node => node.child(this.errorLine()));
   }
   renderEmpty() {
@@ -205,11 +215,29 @@ export default class FocusView extends View {
     const id = this.options().cell;
     const choose = (transform, cx) => this.change(transform, cx, true);
     return this.dialog("Organize this cell", "These actions only change this view. The source terminal keeps running.")
+      .child(this.button("focus-rename", "Rename", () => {
+        this.close();
+        openOverlay({ mod: MOD, props: { role: "rename", cell: id }, width: 490, height: 240 });
+      }))
       .child(this.button("focus-menu-x", "Split side by side", (_event, cx) => choose(tree => splitCell(tree, id, "right"), cx)))
       .child(this.button("focus-menu-y", "Split top and bottom", (_event, cx) => choose(tree => splitCell(tree, id, "down"), cx)))
       .child(this.button("focus-clear", "Clear terminal · keep cell", (_event, cx) => choose(tree => assignCell(tree, id, null), cx)))
       .child(this.button("focus-remove", "Remove cell · collapse subdivision", (_event, cx) => choose(tree => removeCell(tree, id), cx)))
       .child(this.errorLine());
+  }
+
+  rename(cx) {
+    this.change(tree => renameCell(tree, this.options().cell, this.input.value()), cx, true);
+  }
+  renderRename() {
+    const t = this.colors();
+    return this.dialog("Rename panel", "Only changes this Focus View panel. Leave blank to use its default name.")
+      .child(h_flex().h(36).flex_none().px(10).items_center().bg(t.input).rounded(6).border_1().border_color(t.accent)
+        .child(Input.new(this.input).flex_1().h_full().text_size(12).text_color(t.foreground)))
+      .child(this.errorLine())
+      .child(h_flex().gap(8)
+        .child(this.button("focus-rename-cancel", "Cancel", () => this.close()))
+        .child(this.button("focus-rename-save", "Save", (_event, cx) => this.rename(cx), true, true)));
   }
 
   entries() {
@@ -334,6 +362,7 @@ export default class FocusView extends View {
       case "picker": return this.renderPicker();
       case "grid": return this.renderGrid();
       case "cell-menu": return this.renderCellMenu();
+      case "rename": return this.renderRename();
       default: return this.renderLaunch();
     }
   }

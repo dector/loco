@@ -46,6 +46,17 @@
               },
               "children": [
                 {
+                  "id": "fv-cell-mxbv4710-0-body",
+                  "type": "block",
+                  "content": {
+                    "mod": "focus-view",
+                    "props": {
+                      "role": "empty",
+                      "cell": "fv-cell-mxbv4710-0"
+                    }
+                  }
+                },
+                {
                   "id": "fv-cell-mxbv4710-0-header",
                   "type": "block",
                   "size": {
@@ -57,17 +68,6 @@
                       "role": "cell",
                       "cell": "fv-cell-mxbv4710-0",
                       "selection": null
-                    }
-                  }
-                },
-                {
-                  "id": "fv-cell-mxbv4710-0-body",
-                  "type": "block",
-                  "content": {
-                    "mod": "focus-view",
-                    "props": {
-                      "role": "empty",
-                      "cell": "fv-cell-mxbv4710-0"
                     }
                   }
                 }
@@ -84,6 +84,17 @@
               },
               "children": [
                 {
+                  "id": "fv-cell-mxbv4710-1-body",
+                  "type": "block",
+                  "content": {
+                    "mod": "focus-view",
+                    "props": {
+                      "role": "empty",
+                      "cell": "fv-cell-mxbv4710-1"
+                    }
+                  }
+                },
+                {
                   "id": "fv-cell-mxbv4710-1-header",
                   "type": "block",
                   "size": {
@@ -95,17 +106,6 @@
                       "role": "cell",
                       "cell": "fv-cell-mxbv4710-1",
                       "selection": null
-                    }
-                  }
-                },
-                {
-                  "id": "fv-cell-mxbv4710-1-body",
-                  "type": "block",
-                  "content": {
-                    "mod": "focus-view",
-                    "props": {
-                      "role": "empty",
-                      "cell": "fv-cell-mxbv4710-1"
                     }
                   }
                 }
@@ -133,6 +133,17 @@
               },
               "children": [
                 {
+                  "id": "fv-cell-mxbv4710-2-body",
+                  "type": "block",
+                  "content": {
+                    "mod": "focus-view",
+                    "props": {
+                      "role": "empty",
+                      "cell": "fv-cell-mxbv4710-2"
+                    }
+                  }
+                },
+                {
                   "id": "fv-cell-mxbv4710-2-header",
                   "type": "block",
                   "size": {
@@ -144,17 +155,6 @@
                       "role": "cell",
                       "cell": "fv-cell-mxbv4710-2",
                       "selection": null
-                    }
-                  }
-                },
-                {
-                  "id": "fv-cell-mxbv4710-2-body",
-                  "type": "block",
-                  "content": {
-                    "mod": "focus-view",
-                    "props": {
-                      "role": "empty",
-                      "cell": "fv-cell-mxbv4710-2"
                     }
                   }
                 }
@@ -171,6 +171,17 @@
               },
               "children": [
                 {
+                  "id": "fv-cell-mxbv4710-3-body",
+                  "type": "block",
+                  "content": {
+                    "mod": "focus-view",
+                    "props": {
+                      "role": "empty",
+                      "cell": "fv-cell-mxbv4710-3"
+                    }
+                  }
+                },
+                {
                   "id": "fv-cell-mxbv4710-3-header",
                   "type": "block",
                   "size": {
@@ -182,17 +193,6 @@
                       "role": "cell",
                       "cell": "fv-cell-mxbv4710-3",
                       "selection": null
-                    }
-                  }
-                },
-                {
-                  "id": "fv-cell-mxbv4710-3-body",
-                  "type": "block",
-                  "content": {
-                    "mod": "focus-view",
-                    "props": {
-                      "role": "empty",
-                      "cell": "fv-cell-mxbv4710-3"
                     }
                   }
                 }

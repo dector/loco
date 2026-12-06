@@ -45,8 +45,17 @@ def install(argv=None):
             children = node.get("children", [])
             changed = False
             if node.get("type") == "column" and str(node.get("id", "")).startswith("fv-cell-") and children:
-                header = children[0].get("content", {})
-                if header.get("mod") == "focus-view" and header.get("props", {}).get("cell") == node["id"]:
+                header = next((child for child in children
+                               if isinstance(child, dict)
+                               and child.get("content", {}).get("mod") == "focus-view"
+                               and child["content"].get("props", {}).get("role") == "cell"
+                               and child["content"]["props"].get("cell") == node["id"]), None)
+                if header is not None:
+                    # Move the existing header, retaining names, assignments and
+                    # sizes rather than rebuilding the saved cell.
+                    if len(children) == 2 and children[0] is header:
+                        children.reverse()
+                        changed = True
                     focus = node.setdefault("focus", {})
                     border = {"width": 2, "color": "accent"}
                     idle_border = {"width": 2, "color": "border"}

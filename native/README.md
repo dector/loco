@@ -73,7 +73,8 @@ Native `pane.go:*` actions, including `herdr-app do pane.go ...` CLI calls, stil
 ## Controls
 
 - Directional shortcuts move between live, assigned cells using the board's split geometry, preferring cells aligned with the current one. Empty/offline cells are skipped; navigation does not wrap at the board edge.
-- The focused terminal cell has a **2px accent border**, an accented header underline, and a **●** indicator. Clicking the header title focuses its terminal. The enclosing border updates on host-driven focus renders, writing the layout only when border colors change. No polling is used.
+- Each panel has a footer below its content with a centered, bold name. Hover over the footer to reveal Replace, split, and menu controls. Choose **Rename** in the menu to set a Focus View-only panel name; leave it blank to restore the default. Source tabs and terminals are never renamed.
+- The focused terminal cell has a **2px accent border**, an accented footer top edge, and a **●** indicator. Clicking the footer title focuses its terminal. The enclosing border updates on host-driven focus renders, writing the layout only when border colors change. No polling is used.
 - **+ Add** in an empty cell: searchable picker across all spaces, tabs, and connected machines.
 - **Replace**: switch that cell's terminal.
 - **↔ / ↕**: split side by side / top and bottom; subdivisions can themselves split.
@@ -88,7 +89,7 @@ The layout itself is the persisted source of truth. Structural edits read the cu
 
 When Herdr removes a confirmed-closed terminal's body, its cell is recovered as an empty cell with the same identity; the rest of the board stays editable. While visible, the toolbar checks once per second and writes only when a repair is needed. Actions also recover immediately, so there is no wait before Replace/Clear/Remove. This is separate from an offline terminal whose body is still present: that assignment is retained for reconnect.
 
-Older Focus View layouts automatically migrate resizable cell headers to fixed headers without rebuilding their grid, assignments, or divider sizes. Only the toolbar/cell fixed-header flags and legacy header height are canonicalized. Unrecognized corruption is reported, not silently rebuilt.
+Older Focus View layouts automatically move cell headers below their content and migrate resizable headers to fixed footers without rebuilding their grid, assignments, or divider sizes. Toolbar/cell fixed-header flags and legacy header height are also canonicalized. Unrecognized corruption is reported, not silently rebuilt.
 
 ## What the native API can and cannot do
 
