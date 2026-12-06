@@ -1,13 +1,14 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { theme, props, layout, layouts, spaces, panes, terminals, run, shared, setShared, openOverlay, closeOverlay, checking, focused, terminalRows, nextCommand, window as appWindow } from "herdr";
-import { MOD, ROOT, MAX_CELLS, PANEL_RADIUS, ACTIVE_BORDER, normalizeLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, catalog, directionalTerminal } from "./model.js";
+import { MOD, ROOT, MAX_CELLS, PANEL_RADIUS, ACTIVE_BORDER, normalizeLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, catalog, directionalTerminal, panelVisibility, zoomPanel, restorePanelVisibility } from "./model.js";
 
 // Native GPUI only. Cells attach existing terminal sessions; no sessions are spawned,
 // moved, killed, or relabelled by this mod.
 const PAGE_SIZE = 6;
 const RECENT_KEY = "focus-view.recent-terminals";
 const ACTIVE_KEY = "focus-view.active-terminal";
+const ZOOM_KEY = "focus-view.panel-zoom";
 
 export default class FocusView extends View {
   options() { return props() ?? {}; }
@@ -40,6 +41,7 @@ export default class FocusView extends View {
           const command = await nextCommand();
           if (shared("layout") !== MOD) continue;
           if (command === "leave") this.leave();
+          else if (command === "toggle-zoom") this.toggleZoom();
           else if (command.startsWith("go:")) this.navigate(command.slice(3));
         }
       });
@@ -75,6 +77,7 @@ export default class FocusView extends View {
   }
   change(transform, cx, close = false) {
     this.attempt(() => {
+      this.restoreZoom();
       const next = transform(this.current());
       if (close) this.close();
       run("layout.set", { layout: next });
@@ -139,8 +142,32 @@ export default class FocusView extends View {
       }
     });
   }
+  restoreZoom() {
+    const saved = shared(ZOOM_KEY);
+    if (!saved) return;
+    run("layout.set", { layout: restorePanelVisibility(this.current(), saved.visibility) });
+    setShared(ZOOM_KEY, null);
+  }
+  toggleZoom() {
+    if (checking() || shared("layout") !== MOD || !appWindow()?.visible) return;
+    this.attempt(() => {
+      const terminal = focused()?.terminal;
+      if (shared(ZOOM_KEY)) {
+        this.restoreZoom();
+      } else {
+        const tree = this.current();
+        const cell = cells(tree).find(cell => terminal && selection(cell)?.terminal === terminal);
+        if (!cell) return;
+        const visibility = panelVisibility(tree);
+        run("layout.set", { layout: zoomPanel(tree, cell.id) });
+        setShared(ZOOM_KEY, { visibility });
+      }
+      if (terminal) run("pane.focus", { terminal });
+    });
+  }
   leave() {
     this.saveFocus();
+    this.restoreZoom();
     this.close();
     const previous = shared("focus-view.return-layout");
     run("layout.switch", { name: typeof previous === "string" && layouts().includes(previous) && previous !== MOD ? previous : "main" });

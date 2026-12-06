@@ -70,6 +70,56 @@ function harness(role, tree = model.createLayout(), overrides = {}) {
   return { state, view, cx, input, click };
 }
 
+test('zoom command expands the active panel and restores exact split geometry', async () => {
+  const tree = model.createLayout(2, 2, [select(1), select(2)]);
+  tree.children[1].children[0].size = { weight: 3 };
+  tree.children[1].children[1].size = { weight: 2 };
+  const h = harness('toolbar', tree, { focused: { terminal: 't2' } });
+  const before = structuredClone(h.state.tree);
+  h.state.tasks[0]();
+  h.state.commandWaiters.shift()('toggle-zoom');
+  await Promise.resolve();
+  const board = h.state.tree.children[1];
+  assert.equal(board.children[1].hidden, true);
+  assert.equal(board.children[0].children[0].hidden, true);
+  assert.equal(board.children[0].children[1].hidden, false);
+  assert.deepEqual(board.children[0].size, { weight: 3 });
+  assert.equal(h.state.calls.at(-1).command, 'pane.focus');
+  h.state.commandWaiters.shift()('toggle-zoom');
+  await Promise.resolve();
+  assert.deepEqual(h.state.tree, before);
+  assert.equal(h.state.shared.get('focus-view.panel-zoom'), null);
+});
+
+test('zoom ignores unrelated focus and background windows; edits and leaving restore the board', () => {
+  const h = harness('toolbar', model.createLayout(2, 1, [select(1), select(2)]));
+  h.state.focused = { terminal: 'unrelated' };
+  h.view.toggleZoom();
+  assert.equal(h.state.calls.length, 0);
+  h.state.focused = { terminal: 't1' };
+  h.state.visible = false;
+  h.view.toggleZoom();
+  assert.equal(h.state.calls.length, 0);
+  h.state.visible = true;
+  h.view.toggleZoom();
+  h.view.change(tree => model.renameCell(tree, model.cells(tree)[0].id, 'Renamed'), h.cx);
+  assert.equal(h.state.shared.get('focus-view.panel-zoom'), null);
+  assert.ok(model.cells(h.state.tree).every(cell => !cell.hidden));
+  h.view.toggleZoom();
+  h.view.leave();
+  assert.equal(h.state.shared.get('focus-view.panel-zoom'), null);
+  assert.ok(model.cells(h.state.tree).every(cell => !cell.hidden));
+});
+
+test('zoom restoration preserves pre-existing hidden flags', () => {
+  const tree = model.createLayout(2, 1, [select(1), select(2)]);
+  model.cells(tree)[1].hidden = true;
+  const h = harness('toolbar', tree, { focused: { terminal: 't1' } });
+  h.view.toggleZoom();
+  h.view.toggleZoom();
+  assert.deepEqual(h.state.tree, tree);
+});
+
 test('top-edge reveal overlays the board without resizing it and slides away on exit', () => {
   const h = harness('toolbar');
   const before = JSON.stringify(h.state.tree);

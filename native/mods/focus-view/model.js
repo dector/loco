@@ -148,6 +148,43 @@ export function normalizeLayout(layout) {
   }
   return assertFocus(result);
 }
+// Hide siblings along the focused cell's path without changing split sizes.
+// Keep visibility separately so restoring never rolls back edits or terminal state.
+export function panelVisibility(layout) {
+  const result = [];
+  function walk(node) {
+    result.push({ id: node.id, ...(Object.hasOwn(node, 'hidden') ? { hidden: node.hidden } : {}) });
+    for (const child of node.children || []) walk(child);
+  }
+  walk(layout.children[1]);
+  return result;
+}
+export function zoomPanel(layout, cellId) {
+  const result = normalizeLayout(layout);
+  if (!findCell(result, cellId)) throw new Error('Panel not found');
+  function walk(node) {
+    const contains = node.id === cellId || cells(node).some(cell => cell.id === cellId);
+    if (!contains) { node.hidden = true; return; }
+    node.hidden = false;
+    if (node.id !== cellId) for (const child of node.children || []) walk(child);
+  }
+  walk(result.children[1]);
+  return result;
+}
+export function restorePanelVisibility(layout, visibility) {
+  const result = normalizeLayout(layout);
+  const saved = new Map(visibility.map(item => [item.id, item]));
+  function walk(node) {
+    const item = saved.get(node.id);
+    if (item) {
+      if (Object.hasOwn(item, 'hidden')) node.hidden = item.hidden;
+      else delete node.hidden;
+    }
+    for (const child of node.children || []) walk(child);
+  }
+  walk(result.children[1]);
+  return result;
+}
 // Project the authored split tree into board coordinates. Navigation stays in
 // this composition: empty/offline cells are not keyboard destinations.
 export function directionalTerminal(layout, terminal, direction, live) {

@@ -86,6 +86,7 @@ class InstallerTests(unittest.TestCase):
         expected["global"]["ctrl-alt-shift-o"] = "mod.open:focus-view"
         expected["layout:focus-view"].update({
             "ctrl-alt-shift-o": "focus-view.leave",
+            "ctrl-alt-f": "focus-view.toggle-zoom",
             "ctrl-h": "focus-view.go:left", "ctrl-l": "focus-view.go:right",
             "ctrl-k": "focus-view.go:up", "ctrl-j": "focus-view.go:down",
             "alt-l": "focus-view.go:up", "alt-j": "focus-view.go:down",
@@ -109,12 +110,30 @@ class InstallerTests(unittest.TestCase):
         installed = json.loads(keys.read_text())
         self.assertEqual(installed["layout:focus-view"], {
             "ctrl-alt-shift-o": "focus-view.leave",
+            "ctrl-alt-f": "focus-view.toggle-zoom",
             **{f"custom-{direction}": f"focus-view.go:{direction}"
                for direction in ("left", "right", "up", "down")},
         })
         self.assertEqual(installed["global"], {
             **bindings, "ctrl-alt-shift-o": "mod.open:focus-view",
         })
+
+    def test_zoom_shortcut_is_scoped_and_refuses_context_conflicts(self):
+        self.home.mkdir(parents=True)
+        keys = self.home / "keys.json"
+        original = {"global": {"ctrl-alt-f": "custom.global"}}
+        keys.write_text(json.dumps(original))
+        result = self.run_install("--skip-check")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        installed = json.loads(keys.read_text())
+        self.assertEqual(installed["global"]["ctrl-alt-f"], "custom.global")
+        self.assertEqual(installed["layout:focus-view"]["ctrl-alt-f"], "focus-view.toggle-zoom")
+        installed["layout:focus-view"]["ctrl-alt-f"] = "custom.local"
+        before = json.dumps(installed)
+        keys.write_text(before)
+        result = self.run_install("--skip-check")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(keys.read_text(), before)
 
     def test_no_shortcut_leaves_navigation_bindings_byte_for_byte(self):
         self.home.mkdir(parents=True)

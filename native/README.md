@@ -62,6 +62,10 @@ Or manually merge these bindings into `~/.config/herdr-app/keys.json` (keep the 
 }
 ```
 
+### Panel fullscreen shortcut
+
+**Ctrl+Alt+F** toggles the active terminal panel to fill the board and back, preserving split sizes and assignments. Other sessions keep running. Editing the board or leaving Focus View restores the full board first. The binding applies only in Focus View; rerun the installer on your desktop to register it (`--no-shortcut` skips it). Conflicting Focus View bindings are refused.
+
 ### Directional navigation shortcuts
 
 The installer also maps your existing `pane.go:left`, `pane.go:right`, `pane.go:up`, and `pane.go:down` shortcuts to `focus-view.go:left`, `focus-view.go:right`, `focus-view.go:up`, and `focus-view.go:down` in `layout:focus-view`. This lets those shortcuts navigate the board's terminal cells. It uses your actual key chords, not hard-coded defaults. Global bindings and other contexts remain unchanged; existing Focus View native navigation bindings are migrated, while custom/non-navigation overrides are preserved.

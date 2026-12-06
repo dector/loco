@@ -96,8 +96,13 @@ def install(argv=None):
             leave_action = "focus-view.leave"
             if chord in context and context[chord] != leave_action:
                 parser.error(f"{chord} already has a Focus View binding; keys.json was left untouched")
+            zoom_chord = "ctrl-alt-f"
+            zoom_action = "focus-view.toggle-zoom"
+            if zoom_chord in context and context[zoom_chord] != zoom_action:
+                parser.error(f"{zoom_chord} already has a Focus View binding; keys.json was left untouched")
             bindings[chord] = action
             context[chord] = leave_action
+            context[zoom_chord] = zoom_action
             navigation = {
                 f"pane.go:{direction}": f"focus-view.go:{direction}"
                 for direction in ("left", "right", "up", "down")
