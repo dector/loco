@@ -163,10 +163,10 @@ test('Exit is last and leaves Focus View via click or search submit', () => {
   for (const method of ['click', 'submit']) {
     const h = harness('actions');
     h.state.shared.set('focus-view.return-layout', 'terminals');
-    assert.deepEqual(h.view.actionEntries(), ['Focus on next (0)', 'Tabs', 'Exit']);
+    assert.deepEqual(h.view.actionEntries(), ['Focus on next (0)', 'Tabs', 'Cell', 'Exit']);
     assert.equal(h.view.actionEntries().at(-1), 'Exit');
-    if (method === 'click') h.click('focus-action-2');
-    else { h.view.at = 2; h.input.handlers.submit({}, h.cx); }
+    if (method === 'click') h.click('focus-action-3');
+    else { h.view.at = 3; h.input.handlers.submit({}, h.cx); }
     assert.deepEqual(h.state.closed, ['dialog']);
     assert.deepEqual(h.state.calls.at(-1), { command: 'layout.switch', args: { name: 'terminals' } });
   }
@@ -178,10 +178,12 @@ test('menu indicators distinguish submenus from terminal actions', () => {
   const label = index => byId(h.view.renderActions(), `focus-action-label-${index}`)._node.children[0];
   assert.equal(indicator(0), 'mods/focus-view/icons/crosshair.svg');
   assert.equal(indicator(1), 'mods/focus-view/icons/chevron-right.svg');
-  assert.equal(indicator(2), 'mods/focus-view/icons/log-out.svg');
+  assert.equal(indicator(2), 'mods/focus-view/icons/chevron-right.svg');
+  assert.equal(indicator(3), 'mods/focus-view/icons/log-out.svg');
   assert.equal(label(0), 'Focus on next (0) ...');
   assert.equal(label(1), '[Tabs]');
-  assert.equal(label(2), 'Exit ...');
+  assert.equal(label(2), '[Cell]');
+  assert.equal(label(3), 'Exit ...');
   const row = byId(h.view.renderActions(), 'focus-action-1')._node.children[0]._node.children[0];
   assert.equal(row._node.children[0]._node.id, 'focus-action-indicator-1');
   assert.equal(row._node.children[1]._node.id, 'focus-action-label-1');
@@ -1128,6 +1130,88 @@ test('toolbar receives directional commands and focuses only live board terminal
   assert.deepEqual(h.state.calls, []);
 });
 
+
+test('Cell Replace opens the existing picker with a pinned target, by shortcut or click', () => {
+  for (const method of ['key', 'click']) {
+    const h = harness('actions', model.createLayout(2, 1, [select(1), select(2)]));
+    const id = h.state.props.cell;
+    h.state.focused = { terminal: 't2' };
+    const key = value => h.view.renderActions().events.on_key_down({ key: value }, h.cx);
+    if (method === 'key') { key('c'); key('r'); }
+    else { h.click('focus-action-2'); h.click('focus-action-0'); }
+    assert.deepEqual(h.state.closed, ['dialog']);
+    assert.equal(h.state.overlays.at(-1).props.role, 'picker');
+    assert.equal(h.state.overlays.at(-1).props.cell, id);
+    assert.equal(model.selection(model.findCell(h.state.tree, id)).terminal, 't1');
+  }
+});
+
+test('Cell Move repeats Shift+hjkl, preserves tabs, ignores boundaries and exits back through Cell', () => {
+  let tree = model.createLayout(2, 2, [select(1), select(2), select(3)]);
+  const id = model.cells(tree)[0].id;
+  tree = model.addTab(tree, id, select(4));
+  tree = model.renameCell(tree, id, 'Pinned');
+  const h = harness('actions', tree);
+  h.state.focused = { terminal: 't2' };
+  const key = (value, shift = false) => h.view.renderActions().events.on_key_down({ key: value, modifiers: { shift } }, h.cx);
+  key('c'); key('m');
+  assert.equal(h.view.movingCell, id);
+  const original = JSON.stringify(h.state.tree);
+  key('h', true);
+  assert.equal(JSON.stringify(h.state.tree), original);
+  key('l');
+  assert.equal(JSON.stringify(h.state.tree), original);
+  for (const [direction, index] of [['l', 1], ['j', 3], ['h', 2], ['k', 0]]) {
+    key(direction, true);
+    assert.equal(model.cells(h.state.tree)[index].id, id);
+    assert.deepEqual(model.panelTabs(model.findCell(h.state.tree, id)), [select(1), select(4)]);
+    assert.equal(h.view.movingCell, id);
+    assert.ok(h.state.handleFocused);
+    assert.equal(h.state.calls.filter(call => call.command === 'pane.focus').length, 0);
+  }
+  key('enter');
+  assert.equal(h.view.actionMenu, 'cell');
+  assert.equal(h.view.movingCell, null);
+  key('m'); key('escape');
+  assert.equal(h.view.actionMenu, 'cell');
+  key('escape');
+  assert.equal(h.view.actionMenu, null);
+  assert.deepEqual(h.state.closed, []);
+  key('escape');
+  assert.deepEqual(h.state.closed, ['dialog']);
+  for (const callback of h.state.deferred.splice(0)) callback();
+  assert.equal(h.state.calls.at(-1).command, `focus-view.focus-cell:${id}`);
+});
+
+test('post-move empty-cell focus belongs to the surviving toolbar, not the dismissed menu', async () => {
+  const tree = model.createLayout(2, 1);
+  const id = model.cells(tree)[0].id;
+  const actions = harness('actions', tree);
+  actions.view.movedCell = id;
+  actions.view.close();
+  for (const callback of actions.state.deferred.splice(0)) callback();
+  assert.equal(actions.state.shared.get('focus-view.empty-focus'), undefined);
+  assert.equal(actions.state.calls.at(-1).command, `focus-view.focus-cell:${id}`);
+
+  const board = harness('toolbar', tree);
+  board.state.tasks[0]();
+  board.state.commandWaiters.shift()(`focus-cell:${id}`);
+  await Promise.resolve();
+  assert.deepEqual(board.state.shared.get('focus-view.empty-focus'), { cell: id, owner: board.view.focusOwner });
+  assert.ok(board.state.handleFocused);
+});
+
+test('Move handoffs do not steal focus from pickers or the next layout', () => {
+  for (const action of ['Replace', 'New Tab', 'Exit', 'Focus on next']) {
+    const h = harness('actions', model.createLayout(2, 1, [select(1)]));
+    const key = (key, shift = false) => h.view.renderActions().events.on_key_down({ key, modifiers: { shift } }, h.cx);
+    key('c'); key('m'); key('l', true); key('escape');
+    h.view.pendingAttention = () => [{}];
+    h.view.chooseAction(action, h.cx);
+    for (const callback of h.state.deferred.splice(0)) callback();
+    assert.equal(h.state.calls.filter(call => call.command === 'pane.focus').length, 0, action);
+  }
+});
 
 test('Tabs Close confirms with Yes by default; Escape cancels', () => {
   for (const accept of [true, false]) {

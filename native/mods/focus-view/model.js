@@ -263,6 +263,24 @@ function replace(node, id, replacement) {
   node.children = node.children.map(child => child.id === id ? replacement : (child.children && replace(child, id, replacement), child));
 }
 function finish(layout) { assertFocus(layout); return layout; }
+// Move whole cells, but keep sizing constraints attached to their layout slots.
+export function moveCell(layout, id, direction) {
+  const result = editable(layout, id);
+  const target = directionalTarget(result, id, direction, () => true);
+  if (!target) return result;
+  const from = findCell(result, id);
+  const to = findCell(result, target.id);
+  const slot = {};
+  transferSize(from, slot);
+  transferSize(to, from);
+  transferSize(slot, to);
+  function swap(node) {
+    node.children = node.children.map(child => child === from ? to : child === to ? from : child);
+    for (const child of node.children) if (!isCell(child) && child.children) swap(child);
+  }
+  swap(result);
+  return finish(result);
+}
 export function assignCell(layout, id, value) {
   const result = editable(layout, id);
   const cell = findCell(result, id);

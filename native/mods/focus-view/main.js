@@ -1,7 +1,7 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { theme, settings, props, layout, layouts, spaces, panes, terminals, agents, run, shared, setShared, openOverlay, closeOverlay, checking, focused, terminalRows, nextCommand, window as appWindow } from "herdr";
-import { MOD, ROOT, MAX_CELLS, PANEL_RADIUS, ACTIVE_BORDER, normalizeLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, catalog, directionalCell, restorePanelVisibility, panelTabs, activeTab, addTab, switchTab, removeTab, attentionQueue, titleSide } from "./model.js";
+import { MOD, ROOT, MAX_CELLS, PANEL_RADIUS, ACTIVE_BORDER, normalizeLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, catalog, directionalCell, restorePanelVisibility, panelTabs, activeTab, addTab, switchTab, removeTab, attentionQueue, titleSide, moveCell } from "./model.js";
 
 // Native GPUI only. Cells attach existing terminal sessions; no sessions are spawned,
 // moved, killed, or relabelled by this mod.
@@ -13,6 +13,16 @@ const EMPTY_KEY = "focus-view.empty-focus";
 const TAB_FOCUS_KEY = "focus-view.tab-focus";
 const ZOOM_KEY = "focus-view.panel-zoom";
 const ATTENTION_KEY = "focus-view.attention-served";
+const ACTIONS = {
+  Tabs: { key: "t", icon: "chevron-right", menu: "tabs" },
+  Cell: { key: "c", icon: "chevron-right", menu: "cell" },
+  "New Tab": { key: "n", icon: "plus" },
+  Close: { key: "x", icon: "x" },
+  Replace: { key: "r", icon: "crosshair" },
+  Move: { key: "m", icon: "crosshair" },
+  Exit: { key: "Ctrl+Q", icon: "log-out" },
+};
+const actionInfo = label => ACTIONS[label] ?? { key: "f", icon: "crosshair" };
 const SPLITS = [
   { id: "left", direction: "left", icon: "columns-2-plus-left", label: "Split left" },
   { id: "x", direction: "right", icon: "columns-2-plus-right", label: "Split right" },
@@ -64,6 +74,7 @@ export default class FocusView extends View {
             openOverlay({ mod: MOD, props: { role: "actions", cell: cell?.id }, width: 420, height: 360 });
           }
           else if (command === "tab-next" || command === "tab-prev") this.cycleTab(command === "tab-next" ? 1 : -1);
+          else if (command.startsWith("focus-cell:")) this.attempt(() => this.focusCell(command.slice(11)));
           else if (command.startsWith("go:")) this.navigate(command.slice(3));
         }
       });
@@ -104,6 +115,12 @@ export default class FocusView extends View {
       return;
     }
     if (id) closeOverlay(id);
+    if (this.movedCell) {
+      const id = this.movedCell;
+      this.afterMount(() => {
+        if (shared("layout") === MOD) run(`${MOD}.focus-cell:${id}`);
+      });
+    }
   }
   current() { return normalizeLayout(layout()); }
   attempt(action, cx) {
@@ -370,6 +387,7 @@ export default class FocusView extends View {
         this.attempt(() => this.restoreZoom(this.options().overlay), cx)));
   }
   leave() {
+    this.movedCell = null;
     this.saveFocus();
     this.restoreZoom();
     this.close();
@@ -668,6 +686,7 @@ export default class FocusView extends View {
   }
   setActionMenu(menu, cx) {
     this.actionMenu = menu;
+    this.movingCell = null;
     this.searching = false;
     this.filter = "";
     this.at = 0;
@@ -681,15 +700,30 @@ export default class FocusView extends View {
   }
   actionEntries() {
     // Attention always leads; Exit always ends the root list.
-    return (this.actionMenu === "tabs" ? ["New Tab", "Close"] : [`Focus on next (${this.pendingAttention().length})`, "Tabs", "Exit"])
+    return (this.actionMenu === "tabs" ? ["New Tab", "Close"] : this.actionMenu === "cell" ? ["Replace", "Move"] : [`Focus on next (${this.pendingAttention().length})`, "Tabs", "Cell", "Exit"])
       .filter(label => label.toLowerCase().includes(this.filter.toLowerCase()));
   }
   chooseAction(label, cx) {
     if (!this.actionEnabled(label)) return;
     if (label?.startsWith("Focus on next")) {
+      this.movedCell = null;
       this.close();
       run(`${MOD}.focus-attention`);
-    } else if (label === "Tabs") this.setActionMenu("tabs", cx);
+    } else if (actionInfo(label).menu) this.setActionMenu(actionInfo(label).menu, cx);
+    else if (label === "Replace" || label === "Move") {
+      const cell = findCell(this.current(), this.options().cell) ?? this.activeCell() ?? findCell(this.current(), shared(CELL_KEY));
+      if (!cell) return;
+      if (label === "Replace") {
+        this.movedCell = null;
+        this.close();
+        this.picker(cell.id);
+      } else {
+        this.movingCell = cell.id;
+        this.searching = false;
+        this.handle.focus();
+        cx?.notify();
+      }
+    }
     else if (label === "Close") {
       const cell = findCell(this.current(), this.options().cell) ?? this.activeCell() ?? findCell(this.current(), shared(CELL_KEY));
       if (!cell) return;
@@ -701,6 +735,7 @@ export default class FocusView extends View {
     }
     else if (label === "Exit") this.leave();
     else if (label === "New Tab") {
+      this.movedCell = null;
       const cell = findCell(this.current(), this.options().cell) ?? this.activeCell() ?? findCell(this.current(), shared(CELL_KEY));
       if (!cell) return;
       this.change(tree => addTab(tree, cell.id), null, true);
@@ -746,18 +781,25 @@ export default class FocusView extends View {
         const key = event.key;
         if (key === "q" && event.modifiers?.control) {
           this.leave();
+        } else if (this.movingCell) {
+          if (key === "escape" || key === "enter") this.setActionMenu("cell", cx);
+          else {
+            const direction = { h: "left", j: "down", k: "up", l: "right" }[key.toLowerCase()];
+            if (!event.modifiers?.shift || !direction) return;
+            const id = this.movingCell;
+            this.change(tree => moveCell(tree, id, direction), cx);
+            if (!this.error) {
+              this.movedCell = id;
+              setShared(CELL_KEY, id);
+            }
+            this.handle.focus();
+          }
         } else if (key === "escape") {
           if (this.searching) { this.searching = false; this.handle.focus(); cx.notify(); }
           else if (this.actionMenu) this.setActionMenu(null, cx);
           else this.close();
-        } else if (!this.searching && !this.actionMenu && key === "f") {
-          this.chooseAction("Focus on next", cx);
-        } else if (!this.searching && !this.actionMenu && key === "t") {
-          this.chooseAction("Tabs", cx);
-        } else if (!this.searching && this.actionMenu === "tabs" && key === "n") {
-          this.chooseAction("New Tab", cx);
-        } else if (!this.searching && this.actionMenu === "tabs" && key === "x") {
-          this.chooseAction("Close", cx);
+        } else if (!this.searching && entries.some(label => actionInfo(label).key === key)) {
+          this.chooseAction(entries.find(label => actionInfo(label).key === key), cx);
         } else if (!this.searching && key === "/") {
           this.searching = true; this.input.focus(); cx.notify();
         } else if (key === "down" || key === "up" || (!this.searching && (key === "j" || key === "k"))) {
@@ -771,23 +813,25 @@ export default class FocusView extends View {
         } else return;
         cx.stop_propagation();
       })
-      .when(this.actionMenu === "tabs", node => node.child(div().px(8).py(6).font_semibold().child("Tabs")))
+      .when(!!this.actionMenu, node => node.child(div().px(8).py(6).font_semibold().child(this.actionMenu === "tabs" ? "Tabs" : "Cell")))
+      .when(!!this.movingCell, node => node.child(div().px(8).py(6).child("Move cell · Shift+h/j/k/l · Enter/Esc back")))
       .when(this.searching, node => node.child(div().h(30).px(8).bg(t.input)
         .child(Input.new(this.input).size_full().text_size(12).text_color(t.foreground))))
-      .children(entries.map((label, index) => div().id(`focus-action-${index}`).px(8).py(6).rounded(4)
+      .children((this.movingCell ? [] : entries).map((label, index) => div().id(`focus-action-${index}`).px(8).py(6).rounded(4)
         .bg(index === this.at && this.actionEnabled(label) ? t.selected : t.popover)
         .text_color(this.actionEnabled(label) ? t.foreground : t.dim)
         .when(this.actionEnabled(label), node => node.cursor_pointer().on_click((_event, cx) => this.chooseAction(label, cx)))
         .child(h_flex().items_center()
           .child(h_flex().flex_1().items_center().gap(6)
             .child(div().id(`focus-action-indicator-${index}`).flex_none()
-              .child(svg(`mods/focus-view/icons/${label === "Tabs" ? "chevron-right" : label === "New Tab" ? "plus" : label === "Exit" ? "log-out" : label === "Close" ? "x" : "crosshair"}.svg`).size(14)
+              .child(svg(`mods/focus-view/icons/${actionInfo(label).icon}.svg`).size(14)
                 .text_color(this.actionEnabled(label) ? t.muted : t.dim)))
-            .child(div().id(`focus-action-label-${index}`).child(label === "Tabs" ? `[${label}]` : `${label} ...`)))
-          .child(div().text_color(this.actionEnabled(label) ? t.muted : t.dim).child(label === "Exit" ? "Ctrl+Q" : label === "Tabs" ? "T" : label === "New Tab" ? "N" : label === "Close" ? "X" : "F")))))
+            .child(div().id(`focus-action-label-${index}`).child(actionInfo(label).menu ? `[${label}]` : `${label} ...`)))
+          .child(div().text_color(this.actionEnabled(label) ? t.muted : t.dim).child(actionInfo(label).key === "Ctrl+Q" ? "Ctrl+Q" : actionInfo(label).key.toUpperCase())))))
       .when(!entries.length, node => node.child(div().px(8).py(6).text_color(t.muted).child("No matching actions")))
+      .child(this.errorLine())
       .child(div().px(8).py(6).text_size(10).text_color(t.dim)
-        .child(this.searching ? "Type to filter · Esc navigation" : `j/k navigate · / search · Enter select · Esc ${this.actionMenu ? "back" : "close"}`));
+        .child(this.movingCell ? "Shift+h/j/k/l move · Enter/Esc back to Cell" : this.searching ? "Type to filter · Esc navigation" : `j/k navigate · / search · Enter select · Esc ${this.actionMenu ? "back" : "close"}`));
   }
   renderGrid() {
     const t = this.colors();

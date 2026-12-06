@@ -494,6 +494,39 @@ test('body removal clears only the active tab and reshape retains inactive assig
   safety(compact);
 });
 
+test('whole-cell moves preserve IDs, tabs and names while slot constraints stay put', async () => {
+  const { moveCell } = await import('../native/mods/focus-view/model.js');
+  let layout = createLayout(2, 2, [chosen(1), chosen(2), chosen(3)]);
+  const id = cells(layout)[0].id;
+  layout = renameCell(addTab(layout, id, chosen(4)), id, 'Agent');
+  cells(layout).forEach((cell, index) => {
+    cell.size = { weight: index + 1 };
+    cell.min = index + 10;
+    cell.max = index + 100;
+  });
+  const original = structuredClone(layout);
+  const initial = layout;
+  const payload = cell => { const copy = structuredClone(cell); delete copy.size; delete copy.min; delete copy.max; return copy; };
+  const expected = payload(findCell(layout, id));
+  assert.deepEqual(moveCell(freeze(layout), id, 'left'), layout);
+  const grid = freeze(createLayout(2, 2));
+  for (const [index, direction] of [[0, 'up'], [1, 'right'], [2, 'left'], [3, 'down']]) {
+    assert.deepEqual(moveCell(grid, cells(grid)[index].id, direction), grid);
+  }
+  for (const [direction, index] of [['right', 1], ['down', 3], ['left', 2], ['up', 0]]) {
+    layout = moveCell(freeze(layout), id, direction);
+    assert.equal(cells(layout)[index].id, id);
+    assert.deepEqual(payload(findCell(layout, id)), expected);
+    cells(layout).forEach((cell, slot) => {
+      assert.deepEqual(cell.size, { weight: slot + 1 });
+      assert.equal(cell.min, slot + 10);
+      assert.equal(cell.max, slot + 100);
+    });
+    assertFocus(layout);
+  }
+  assert.deepEqual(initial, original);
+});
+
 test('picker reservations include inactive terminals, excluding only the replaced active tab', () => {
   let layout = createLayout(2, 1, [chosen(1), chosen(2)]);
   const id = cells(layout)[0].id;
