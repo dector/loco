@@ -40,7 +40,13 @@ function harness(role, tree = model.createLayout()) {
     View: class {}, div: element, h_flex: element, v_flex: element,
     Input: { new: element }, InputState: { new: () => input },
     theme: () => ({}), props: () => state.props, layout: () => state.tree,
-    checking: () => state.isChecking, appWindow: () => ({ visible: state.visible }),
+    terminalRows: (terminal, from, count) => {
+      state.previewReads ??= [];
+      state.previewReads.push({ terminal, from, count });
+      const rows = state.output?.[terminal];
+      return rows ? { total: rows.length, rows: rows.slice(from, from + count).map(text => ({ cells: [...text].map(text => ({ text })), wrapped: false })) } : null;
+    },
+    checking: () => state.isChecking, focused: () => state.focused ?? null, appWindow: () => ({ visible: state.visible }),
     layouts: () => ['main', 'terminals', 'focus-view'], spaces: () => state.spaces, panes: () => state.panes, terminals: () => state.terminals,
     run: (command, args) => { state.calls.push({ command, args }); if (command === 'layout.set') state.tree = args.layout; },
     shared: key => state.shared.get(key), setShared: (key, value) => state.shared.set(key, value),
@@ -60,6 +66,63 @@ function harness(role, tree = model.createLayout()) {
   };
   return { state, view, cx, input, click };
 }
+
+test('cells declare a native focus border and upgrade saved layouts', () => {
+  const tree = model.createLayout();
+  for (const cell of model.cells(tree)) {
+    assert.deepEqual(cell.focus, { border: { width: 2, color: 'accent' } });
+    delete cell.focus;
+  }
+  const upgraded = model.normalizeLayout(tree);
+  assert.ok(model.cells(upgraded).every(cell => cell.focus.border.color === 'accent'));
+  assert.ok(model.cells(tree).every(cell => !cell.focus));
+});
+test('picker sorts by recent use, then creation time, without losing search', () => {
+  const h = harness('picker');
+  h.state.terminals[0].created_ms = 100;
+  h.state.terminals[1].created_ms = 200;
+  assert.deepEqual(h.view.entries().map(entry => entry.choice.terminal), ['t2', 't1']);
+  h.view.remember('t1');
+  assert.equal(h.view.entries()[0].choice.terminal, 't1');
+  h.state.focused = { terminal: 't2' };
+  assert.equal(h.view.entries()[0].choice.terminal, 't2');
+  h.view.filter = 'agent one';
+  assert.deepEqual(h.view.entries().map(entry => entry.choice.terminal), ['t1']);
+});
+test('toolbar records focused terminals and successful additions update recent use', () => {
+  const h = harness('toolbar');
+  h.state.focused = { terminal: 't2' };
+  h.view.render();
+  assert.deepEqual(h.state.shared.get('focus-view.recent-terminals'), ['t2']);
+  h.state.props.role = 'picker';
+  h.view.choose(h.view.entries().find(entry => entry.choice.terminal === 't1'), h.cx);
+  assert.deepEqual(h.state.shared.get('focus-view.recent-terminals'), ['t1', 't2']);
+});
+
+test('picker previews recent output and hovering changes selection without assigning', () => {
+  const h = harness('picker');
+  h.state.output = { t1: Array.from({ length: 30 }, (_, index) => `line ${index}`), t2: ['Agent two is running'] };
+  assert.deepEqual(h.view.previewLines('t1'), h.state.output.t1.slice(-20));
+  const tree = h.view.render();
+  assert.ok(byId(tree, 'focus-preview'));
+  byId(tree, 'focus-result-1').events.on_hover(true, h.cx);
+  assert.equal(h.view.at, 1);
+  assert.deepEqual(h.view.previewLines(h.view.entries()[h.view.at].choice.terminal), ['Agent two is running']);
+  assert.equal(h.state.calls.length, 0);
+  h.state.output = {};
+  assert.equal(h.view.previewLines('t2'), null);
+  assert.doesNotThrow(() => h.view.render());
+});
+
+test('cell header follows actual terminal focus and clicking its title focuses that terminal', () => {
+  const h = harness('cell', model.createLayout(2, 1, [select(1), select(2)]));
+  h.state.focused = { terminal: 't1' };
+  assert.ok(byId(h.view.render(), 'focus-cell-active'));
+  h.state.focused = { terminal: 't2' };
+  assert.equal(byId(h.view.render(), 'focus-cell-active'), null);
+  byId(h.view.render(), 'focus-cell-header').events.on_mouse_down({}, h.cx);
+  assert.deepEqual(h.state.calls.at(-1), { command: 'pane.focus', args: { terminal: 't1' } });
+});
 
 test('native empty cell opens the actual cross-space picker', () => {
   const h = harness('empty'); h.click('focus-add');
@@ -117,6 +180,23 @@ test('stale dialogs and non-focus layouts cannot be edited', () => {
   h.view.change(model.addCell, h.cx);
   assert.match(h.view.error, /Invalid focus layout/); assert.equal(h.state.calls.length, 0);
 });
+test('focus workaround paints enclosing borders without host focus ancestry and avoids repeated writes', () => {
+  const h = harness('toolbar', model.createLayout(2, 1, [select(1), select(2)]));
+  h.state.focused = { terminal: 't1', pane: null };
+  h.state.timers[0](h.cx);
+  assert.deepEqual(model.cells(h.state.tree).map(cell => cell.border.color), ['accent', 'border']);
+  h.state.timers[0](h.cx);
+  assert.equal(h.state.calls.length, 1);
+  h.state.focused = { terminal: 't2', pane: null };
+  h.state.timers[0](h.cx);
+  assert.deepEqual(model.cells(h.state.tree).map(cell => cell.border.color), ['border', 'accent']);
+  h.state.focused = null;
+  h.state.timers[0](h.cx);
+  assert.deepEqual(model.cells(h.state.tree).map(cell => cell.border.color), ['border', 'border']);
+  h.state.timers[0](h.cx);
+  assert.equal(h.state.calls.length, 3);
+});
+
 test('native terminal closure leaves all controls usable before and after reconciliation', () => {
   const h = harness('toolbar', model.createLayout(2, 1, [select(1), select(2)]));
   const first = model.cells(h.state.tree)[0];

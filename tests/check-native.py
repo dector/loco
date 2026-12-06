@@ -36,6 +36,7 @@ export default class CheckedFocusView extends FocusView {
   options() { return {...OPTIONS, cell: this.fixture ? cells(this.fixture)[0].id : "missing"}; }
   current() { return this.fixture; }
   entries() { return ENTRIES; }
+  previewLines() { return this.options().role === "picker" && this.entries().length ? ["$ agent --resume", "Working on workspace navigation…", "", "  tests: passing"] : null; }
 }
 '''
         entries = [] if role == "picker-empty" else [

@@ -30,7 +30,7 @@ export function newCell(value = null) {
   const chosen = normalizeSelection(value);
   const id = uid('cell');
   return {
-    id, type: 'column', resizable: false, border: border(),
+    id, type: 'column', resizable: false, border: { width: 2, color: 'border' }, focus: { border: { width: 2, color: 'accent' } },
     children: [
       { id: `${id}-header`, type: 'block', size: { px: 36 }, content: { mod: MOD, props: { role: 'cell', cell: id, selection: chosen } } },
       { id: `${id}-body`, type: 'block', content: chosen ? { terminal: chosen.terminal } : { mod: MOD, props: { role: 'empty', cell: id } } },
@@ -120,6 +120,8 @@ export function normalizeLayout(layout) {
       header.content?.props?.role === 'cell' && header.content.props.cell === cell.id &&
       Object.hasOwn(header.content.props, 'selection');
     if (!owned) continue;
+    cell.border = { width: 2, color: 'border' };
+    cell.focus = { ...cell.focus, border: { width: 2, color: 'accent' } };
     const legacy = cell.resizable === true || cell.resizable === undefined;
     if (legacy) {
       cell.resizable = false;
@@ -132,6 +134,15 @@ export function normalizeLayout(layout) {
     }
   }
   return assertFocus(result);
+}
+// Embedded terminal focus does not reach container focus styles in some Herdr
+// versions. Paint the ordinary border from focused().terminal instead.
+export function highlightFocus(layout, terminal) {
+  const result = normalizeLayout(layout);
+  for (const cell of cells(result)) {
+    cell.border = { width: 2, color: terminal && selection(cell)?.terminal === terminal ? 'accent' : 'border' };
+  }
+  return result;
 }
 function editable(layout, id) {
   const result = normalizeLayout(layout);

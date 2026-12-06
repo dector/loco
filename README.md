@@ -10,9 +10,9 @@ Copy `native/` to the machine running Herdr Desktop, then run:
 uv run native/install.py
 ```
 
-Use `uv run native/install.py --update` for updates. Plain Python 3.9+ also works (`python3 native/install.py`); the installer has no third-party dependencies.
+Run the same `uv run native/install.py` command again to update; existing code is backed up and saved assignments and split sizes are preserved. Plain Python 3.9+ also works (`python3 native/install.py`); the installer has no third-party dependencies.
 
-Open Herdr's command palette and select **Focus View: open cross-space terminal board**. The installer uses your Herdr binary to validate the mod, leaves built-in files untouched, and refuses silent overwrites.
+Open Herdr's command palette and select **Focus View: open cross-space terminal board**. The installer uses your Herdr binary to validate the mod, leaves built-in files untouched, and backs up existing Focus View code before updating.
 
 **Important:** this uses Herdr's supported **terminal composition** API. Choose individual live terminals from tabs; whole-tab embedding, original tab split topology, and mod-pane mirroring require additional Rust support. Source tabs remain unchanged and running.
 
@@ -36,6 +36,6 @@ npm run bundle             # produces dist/herdr-focus-view.zip
 - `native/mods/focus-view/main.js` — GPUI controls, picker, and overlays.
 - `native/mods/focus-view/model.js` — pure layout transformations and cross-space catalog.
 - `native/layouts/focus-view.json` — starting personal layout.
-- `native/install.py` — checked installation, explicit updates, backups.
+- `native/install.py` — checked installation, automatic updates, backups.
 - `tests/` — model/safety tests, installer tests, native view checks.
 - `archive/web-prototype/` — superseded standalone mock, **not** part of the native install.

@@ -15,7 +15,7 @@ From the repository root:
 ```sh
 uv run native/install.py
 # Update an existing installation:
-uv run native/install.py --update
+uv run native/install.py
 ```
 
 PEP 723 metadata declares Python 3.9+ and no dependencies. uv can provision Python if needed; no manual virtual environment or package installation is required. Keep the script beside its `mods/` and `layouts/` folders—running only a remotely fetched script is not supported. Plain `python3 install.py` also still works.
@@ -27,9 +27,9 @@ The installer checks the mod with your actual Herdr binary **before installation
 ~/.config/herdr-app/layouts/focus-view.json
 ```
 
-`HERDR_APP_HOME` is respected; `--home PATH` selects another app home. Existing copies are refused unless you explicitly pass `--update`. Updates back up the previous mod code and preserve the current layout, assignments, and split sizes. Both install artifacts are staged before code is replaced; layout-install failures restore the previous code (or remove the new mod on a first install). `--skip-check` is available only as an explicit escape hatch; do not use it to bypass a real compatibility failure.
+`HERDR_APP_HOME` is respected; `--home PATH` selects another app home. The same command installs or updates automatically; no extra flags are needed. Updates back up the previous mod code and preserve assignments and split sizes. Saved cells receive the latest focus-border styling, with a layout backup before migration. Both install artifacts are staged before code is replaced; layout-install failures restore the previous code (or remove the new mod on a first install). `--skip-check` is available only as an explicit escape hatch; do not use it to bypass a real compatibility failure.
 
-It never edits shipped Herdr files, settings, key bindings, or source tabs. Mods are trusted native application code: review before installing.
+It never edits shipped Herdr files, settings, or source tabs. When personal `keys.json` exists, the installer registers Ctrl+Alt+Shift+O by default, preserving other bindings and refusing conflicts. Use `--no-shortcut` to leave keys untouched. Mods are trusted native application code: review before installing.
 
 ## Open
 
@@ -43,8 +43,25 @@ herdr-app do layout.switch '{"name":"focus-view"}'
 
 On Windows, prefer the command palette to avoid shell JSON-quoting differences. Changes to personal mod/layout files hot-reload. Use `herdr-app status` to inspect errors if the new entry does not appear.
 
+### Keyboard shortcut
+
+The installer registers **Ctrl+Alt+Shift+O** by default. Install or update on your Herdr desktop machine:
+
+```sh
+uv run native/install.py
+```
+
+Start Herdr once first so its personal `keys.json` exists. The installer preserves other bindings, backs up the previous file, and refuses an occupied shortcut. Key changes hot-reload.
+
+Or manually add this entry inside `global` in `~/.config/herdr-app/keys.json` (keep the other entries):
+
+```json
+"ctrl-alt-shift-o": "mod.open:focus-view"
+```
+
 ## Controls
 
+- The focused terminal cell has a **2px accent border**, an accented header underline, and a **● Focused** label. Clicking the header title focuses its terminal. The enclosing border follows actual terminal focus within 250ms, including Herdr versions that do not propagate embedded-terminal focus to layout containers.
 - **+ Add** in an empty cell: searchable picker across all spaces, tabs, and connected machines.
 - **Replace**: switch that cell's terminal.
 - **↔ / ↕**: split side by side / top and bottom; subdivisions can themselves split.
@@ -53,7 +70,7 @@ On Windows, prefer the command palette to avoid shell JSON-quoting differences. 
 - **Grid**: choose 1–4 columns and 1–4 rows. Existing assignments are kept in reading order. Smaller grids that would lose assignments are rejected. Grid replacement deliberately resets custom subdivisions and divider sizes.
 - **+ Cell**: add a blank cell without rebuilding the other cells. Up to 16 cells.
 - **Leave focus**: return to the layout used before the launcher, or `main` if opened directly.
-- Picker: search, ↑/↓ to select, Enter to add, Escape to close; Previous/Next page through long result lists.
+- Picker: search, hover or ↑/↓ to preview, Enter/click to add, Escape to close; Previous/Next page through long result lists. The preview shows the space/tab, terminal title, folder, and the last 20 output lines; **Refresh** reads a new snapshot without sending input or switching tabs. Output is available only when Herdr has an attached terminal view; otherwise the panel explains the limitation.
 
 The layout itself is the persisted source of truth. Structural edits read the current layout first, including its saved divider weights; there is no stale parallel layout stored in mod state.
 

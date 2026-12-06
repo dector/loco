@@ -1,12 +1,13 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
-import { theme, props, layout, layouts, spaces, panes, terminals, run, shared, setShared, openOverlay, closeOverlay, checking, window as appWindow } from "herdr";
-import { MOD, ROOT, MAX_CELLS, normalizeLayout, cells, findCell, selection, splitCell, removeCell, assignCell, reshape, addCell, catalog } from "./model.js";
+import { theme, props, layout, layouts, spaces, panes, terminals, run, shared, setShared, openOverlay, closeOverlay, checking, focused, terminalRows, window as appWindow } from "herdr";
+import { MOD, ROOT, MAX_CELLS, normalizeLayout, highlightFocus, cells, findCell, selection, splitCell, removeCell, assignCell, reshape, addCell, catalog } from "./model.js";
 
 // Native GPUI only. Cells attach existing terminal sessions; no sessions are spawned,
 // moved, killed, or relabelled by this mod.
 const FALLBACK = { background: "#15171a", surface: "#1c1f23", foreground: "#e5e7eb", muted: "#a0a5ae", dim: "#858b95", border: "#363b43", accent: "#a7d879", hover: "#ffffff12", popover: "#202328" };
 const PAGE_SIZE = 6;
+const RECENT_KEY = "focus-view.recent-terminals";
 
 export default class FocusView extends View {
   options() { return props() ?? {}; }
@@ -20,7 +21,7 @@ export default class FocusView extends View {
     this.filter = "";
     this.handle = cx.focus_handle();
     if (this.options().role === "toolbar" && !checking()) {
-      cx.timer.every(1000, cx => this.reconcile(cx));
+      cx.timer.every(250, cx => this.reconcile(cx));
     }
     if (this.options().role === "picker") {
       this.input = InputState.new({ placeholder: "Search every space, tab, terminal, or folder…" });
@@ -40,7 +41,7 @@ export default class FocusView extends View {
     const original = layout();
     if (original?.id !== ROOT) return;
     try {
-      const recovered = normalizeLayout(original);
+      const recovered = highlightFocus(original, focused()?.terminal);
       if (JSON.stringify(recovered) !== JSON.stringify(original)) run("layout.set", { layout: recovered });
     } catch (error) {
       // Do not guess at repairs for unrelated corruption or overwrite that file.
@@ -60,7 +61,7 @@ export default class FocusView extends View {
       run("layout.set", { layout: next });
     }, cx);
   }
-  picker(cell) { openOverlay({ mod: MOD, props: { role: "picker", cell }, width: 760, height: 610 }); }
+  picker(cell) { openOverlay({ mod: MOD, props: { role: "picker", cell }, width: 1100, height: 660 }); }
   button(id, label, action, enabled = true, accent = false) {
     const t = this.colors();
     return div().id(id).px(9).py(5).rounded(5).flex_none().text_size(12)
@@ -92,7 +93,14 @@ export default class FocusView extends View {
       .child(div().text_color(this.colors().muted).child("Split cells, drag native dividers, and use + Add to choose a terminal. Source tabs stay unchanged. Whole-tab and mod-pane embedding are not supported by this API."))
       .child(this.button("focus-enter", "Open Focus View", () => this.enter(), true, true));
   }
+  remember(terminal) {
+    if (!terminal || checking()) return;
+    const recent = shared(RECENT_KEY);
+    const history = Array.isArray(recent) ? recent.filter(value => typeof value === "string") : [];
+    if (history[0] !== terminal) setShared(RECENT_KEY, [terminal, ...history.filter(value => value !== terminal)].slice(0, 128));
+  }
   renderToolbar() {
+    this.remember(focused()?.terminal);
     const t = this.colors();
     let count = 0;
     try { count = cells(this.current()).length; } catch {}
@@ -114,14 +122,18 @@ export default class FocusView extends View {
     let cell; let count = 0;
     try { const tree = this.current(); cell = findCell(tree, p.cell); count = cells(tree).length; } catch {}
     const selected = cell ? selection(cell) : p.selection;
+    const active = Boolean(selected && focused()?.terminal === selected.terminal);
     const live = selected && terminals().some(terminal => terminal.address === selected.terminal && terminal.state === "live");
     const sourcePane = selected && panes().find(pane => pane.terminal === selected.terminal);
     const tabId = sourcePane?.tab ?? selected?.tabId;
     const sourceSpace = selected && spaces().find(space => space.tabs.some(tab => tab.id === tabId));
     const sourceTab = sourceSpace?.tabs.find(tab => tab.id === tabId);
     const title = selected ? `${sourceSpace?.name ?? selected.spaceName} / ${sourceTab?.name ?? selected.tabName} · ${selected.terminal}${live ? "" : " · unavailable"}` : "Empty cell";
-    return v_flex().size_full().min_w(0).bg(t.surface).px(6).justify_center()
+    return v_flex().id("focus-cell-header").size_full().min_w(0).bg(t.surface).px(6).justify_center()
+      .border_b_2().border_color(active ? t.accent : t.border)
+      .on_mouse_down("left", () => { if (selected) run("pane.focus", { terminal: selected.terminal }); })
       .child(h_flex().items_center().gap(4).min_w(0)
+        .when(active, node => node.child(div().id("focus-cell-active").text_size(10).text_color(t.accent).child("● Focused")))
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(selected ? t.foreground : t.dim).child(title))
         .child(this.button("focus-replace", selected ? "Replace" : "+ Add", () => this.picker(p.cell)))
         .child(this.button("focus-split-x", "↔", (_event, cx) => this.change(tree => splitCell(tree, p.cell, "right"), cx), count < MAX_CELLS))
@@ -148,10 +160,19 @@ export default class FocusView extends View {
   }
 
   entries() {
-    const groups = catalog(spaces(), panes(), terminals(), this.filter);
+    const allTerminals = terminals();
+    const groups = catalog(spaces(), panes(), allTerminals, this.filter);
+    const recent = shared(RECENT_KEY);
+    const history = Array.isArray(recent) ? recent : [];
+    const current = focused()?.terminal;
+    const order = new Map([current, ...history].filter(Boolean).map((address, index) => [address, index]).reverse());
+    const created = new Map(allTerminals.map(terminal => [terminal.address, Number(terminal.created_ms) || 0]));
     return groups.flatMap(group => group.choices.length
       ? group.choices.map(choice => ({ ...group, choice }))
-      : [{ ...group, choice: null }]);
+      : [{ ...group, choice: null }]).sort((a, b) => {
+        const rank = entry => order.get(entry.choice?.terminal) ?? Infinity;
+        return (rank(a) - rank(b)) || ((created.get(b.choice?.terminal) || 0) - (created.get(a.choice?.terminal) || 0));
+      });
   }
   disabledReason(entry) {
     if (!entry?.choice) return "No terminal panes · native mod panes cannot be embedded";
@@ -166,12 +187,41 @@ export default class FocusView extends View {
     const reason = this.disabledReason(entry);
     if (reason) { this.error = reason; cx?.notify(); return; }
     this.change(tree => assignCell(tree, this.options().cell, entry.choice), cx, true);
+    if (!this.error) this.remember(entry.choice.terminal);
   }
   move(delta, cx) {
     const entries = this.entries();
     if (!entries.length) return;
     this.at = (this.at + delta + entries.length) % entries.length;
     this.page = Math.floor(this.at / PAGE_SIZE); cx.notify();
+  }
+  previewLines(terminal) {
+    if (!terminal) return null;
+    try {
+      const info = terminalRows(terminal, 0, 0);
+      if (!info) return null;
+      const snapshot = terminalRows(terminal, Math.max(0, info.total - 20), 20);
+      return snapshot?.rows.map(row => row.cells.map(cell => cell.text).join("")) ?? null;
+    } catch { return null; }
+  }
+  renderPreview(entry) {
+    const t = this.colors();
+    const choice = entry?.choice;
+    const lines = this.previewLines(choice?.terminal);
+    return v_flex().id("focus-preview").flex_1().min_w(0).min_h(0).p(12).gap(8).bg(t.background).rounded(6)
+      .child(h_flex().items_center().gap(8)
+        .child(div().flex_1().font_semibold().child("Terminal preview"))
+        .child(this.button("focus-preview-refresh", "Refresh", (_event, cx) => cx.notify())))
+      .child(div().text_size(12).font_semibold().child(entry ? `${entry.space.name} / ${entry.tab.name}` : "Select a terminal"))
+      .child(div().text_size(11).text_color(t.muted).child(choice?.title || choice?.terminal || "No terminal pane"))
+      .child(div().text_size(11).text_color(t.muted).child(choice?.cwd || "Folder unavailable"))
+      .child(div().text_size(10).text_color(t.dim).child(choice?.terminal || ""))
+      .child(v_flex().id("focus-preview-output").flex_1().min_h(0).min_w(0).overflow_y_scrollbar().gap(2)
+        .when(lines !== null, node => node.children(lines.map(line => div().font_family("monospace").text_size(11).whitespace_nowrap().child(line || " "))))
+        .when(lines === null, node => node.child(div().text_size(11).text_color(t.muted).child(choice
+          ? "Preview unavailable. Herdr can only read output from terminals with an attached view. Open the source tab first, then refresh."
+          : "This tab has no terminal to preview."))))
+      .child(div().text_size(10).text_color(t.dim).child("Recent output snapshot · hover or ↑ ↓ to preview · Enter to add"));
   }
   renderPicker() {
     const t = this.colors(); const entries = this.entries();
@@ -188,7 +238,8 @@ export default class FocusView extends View {
       })
       .child(h_flex().h(36).flex_none().px(10).items_center().bg(t.background).rounded(6).border_1().border_color(t.accent)
         .child(Input.new(this.input).flex_1().h_full().text_size(12).text_color(t.foreground)))
-      .child(v_flex().id("focus-results").flex_1().min_h(0).overflow_y_scrollbar().gap(5)
+      .child(h_flex().flex_1().min_h(0).gap(12)
+        .child(v_flex().id("focus-results").w(440).flex_none().min_h(0).overflow_y_scrollbar().gap(5)
         .when(!shown.length, node => node.child(div().py(25).text_color(t.muted).child("No matching tabs or terminals.")))
         .children(shown.map((entry, index) => {
           const position = this.page * PAGE_SIZE + index;
@@ -196,13 +247,15 @@ export default class FocusView extends View {
           const on = position === this.at;
           return v_flex().id(`focus-result-${position}`).px(10).py(9).gap(3).rounded(5)
             .bg(on ? t.hover : t.surface).text_color(reason ? t.dim : t.foreground)
+            .on_hover((hovered, cx) => { if (hovered && this.at !== position) { this.at = position; cx.notify(); } })
             .when(!reason, node => node.cursor_pointer().hover(style => style.bg(t.hover)).on_click((_event, cx) => this.choose(entry, cx)))
             .child(div().text_size(12).font_semibold().child(`${entry.space.name} / ${entry.tab.name}${entry.space.machine ? ` · ${entry.space.machine}` : ""}`))
             .child(div().text_size(11).truncate().text_color(t.muted).child(reason || `${entry.choice.title || entry.choice.terminal} · ${entry.choice.terminal}${entry.choice.cwd ? ` · ${entry.choice.cwd}` : ""}`));
         })))
+        .child(this.renderPreview(entries[this.at])))
       .child(this.errorLine())
       .child(h_flex().items_center().gap(8)
-        .child(div().flex_1().text_size(10).text_color(t.dim).child(`${entries.length} results · ${this.page + 1}/${pages} · ↑ ↓ Enter to choose`))
+        .child(div().flex_1().text_size(10).text_color(t.dim).child(`${entries.length} results · Recent first · ${this.page + 1}/${pages} · ↑ ↓ Enter to choose`))
         .child(this.button("focus-page-prev", "Previous", (_event, cx) => { this.page--; this.at = this.page * PAGE_SIZE; cx.notify(); }, this.page > 0))
         .child(this.button("focus-page-next", "Next", (_event, cx) => { this.page++; this.at = this.page * PAGE_SIZE; cx.notify(); }, this.page < pages - 1)));
   }

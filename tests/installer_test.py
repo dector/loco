@@ -22,7 +22,7 @@ class InstallerTests(unittest.TestCase):
     def run_install(self, *args, env=None):
         return subprocess.run([sys.executable, str(ROOT / "native/install.py"), "--home", str(self.home), *args], capture_output=True, text=True, env=env)
 
-    def test_installs_only_own_files_and_refuses_silent_overwrite(self):
+    def test_plain_command_installs_then_updates_with_backup(self):
         result = self.run_install("--skip-check")
         self.assertEqual(result.returncode, 0, result.stderr)
         mod = self.home / "mods/focus-view"
@@ -30,9 +30,77 @@ class InstallerTests(unittest.TestCase):
         layout = json.loads((self.home / "layouts/focus-view.json").read_text())
         self.assertEqual(layout["id"], "herdr-focus-root")
         self.assertFalse((self.home / "settings.json").exists())
+        (mod / "main.js").write_text("// previous code\n")
         result = self.run_install("--skip-check")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        backups = list((self.home / "focus-view-backups").glob("*/focus-view/main.js"))
+        self.assertEqual(len(backups), 1)
+        self.assertEqual(backups[0].read_text(), "// previous code\n")
+        self.assertIn('from "gpui-kit"', (mod / "main.js").read_text())
+
+    def test_shortcut_preserves_keys_and_backs_up_original(self):
+        self.home.mkdir(parents=True)
+        keys = self.home / "keys.json"
+        original = '{"global":{"ctrl-p":"app.palette"},"terminal":{"ctrl-c":"send:test"}}\n'
+        keys.write_text(original)
+        result = self.run_install("--skip-check", "--shortcut")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        installed = json.loads(keys.read_text())
+        self.assertEqual(installed["global"]["ctrl-alt-shift-o"], "mod.open:focus-view")
+        self.assertEqual(installed["global"]["ctrl-p"], "app.palette")
+        self.assertEqual(installed["terminal"], {"ctrl-c": "send:test"})
+        backups = list((self.home / "focus-view-backups").glob("*/keys.json"))
+        self.assertEqual(backups[0].read_text(), original)
+
+    def test_normal_install_registers_shortcut_unless_opted_out(self):
+        self.home.mkdir(parents=True)
+        keys = self.home / "keys.json"
+        original = '{"global":{"ctrl-p":"app.palette"}}'
+        keys.write_text(original)
+        result = self.run_install("--skip-check", "--no-shortcut")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(keys.read_text(), original)
+        result = self.run_install("--skip-check", "--update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(keys.read_text())["global"]["ctrl-alt-shift-o"], "mod.open:focus-view")
+
+    def test_update_migrates_saved_focus_borders_without_losing_assignments_or_sizes(self):
+        self.assertEqual(self.run_install("--skip-check").returncode, 0)
+        path = self.home / "layouts/focus-view.json"
+        saved = json.loads(path.read_text())
+        cell = saved["children"][1]["children"][0]["children"][0]
+        cell.pop("focus")
+        cell["border"]["width"] = 1
+        cell["size"] = {"weight": 3}
+        cell["children"][0]["content"]["props"]["selection"] = {"terminal": "t42"}
+        original = json.dumps(saved)
+        path.write_text(original)
+        result = self.run_install("--skip-check", "--update")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        updated = json.loads(path.read_text())
+        changed = updated["children"][1]["children"][0]["children"][0]
+        self.assertEqual(changed["focus"]["border"], {"width": 2, "color": "accent"})
+        expected = json.loads(original)
+        old = expected["children"][1]["children"][0]["children"][0]
+        old["focus"] = changed["focus"]
+        old["border"]["width"] = 2
+        self.assertEqual(updated, expected)
+        backups = list((self.home / "focus-view-backups").glob("*/focus-view.json"))
+        self.assertEqual(backups[0].read_text(), original)
+
+    def test_shortcut_refuses_conflicts_or_missing_defaults_before_install(self):
+        result = self.run_install("--skip-check", "--shortcut")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("--update", result.stderr)
+        self.assertFalse((self.home / "mods/focus-view").exists())
+        self.home.mkdir(parents=True)
+        keys = self.home / "keys.json"
+        original = '{"global":{"ctrl-alt-shift-o":"app.palette"}}'
+        keys.write_text(original)
+        result = self.run_install("--skip-check", "--shortcut")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("already has a binding", result.stderr)
+        self.assertEqual(keys.read_text(), original)
+        self.assertFalse((self.home / "mods/focus-view").exists())
 
     def test_update_backs_up_mod_and_keeps_layout_byte_for_byte(self):
         self.assertEqual(self.run_install("--skip-check").returncode, 0)
@@ -41,7 +109,7 @@ class InstallerTests(unittest.TestCase):
         layout.write_text(saved)
         mod = self.home / "mods/focus-view/main.js"
         mod.write_text("// previous custom copy\n")
-        result = self.run_install("--skip-check", "--update")
+        result = self.run_install("--skip-check")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(layout.read_text(), saved)
         backups = list((self.home / "focus-view-backups").glob("*/focus-view/main.js"))
