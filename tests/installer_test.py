@@ -113,6 +113,7 @@ class InstallerTests(unittest.TestCase):
         expected["layout:focus-view"].update({
             "alt-,": "focus-view.tab-prev", "alt-.": "focus-view.tab-next",
             "ctrl-alt-.": "focus-view.toggle-overview",
+            "ctrl-alt-,": "focus-view.actions",
             "ctrl-alt-shift-o": "focus-view.leave",
             "ctrl-alt-f": "focus-view.toggle-zoom",
             "ctrl-h": "focus-view.go:left", "ctrl-l": "focus-view.go:right",
@@ -139,6 +140,7 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(installed["layout:focus-view"], {
             "alt-,": "focus-view.tab-prev", "alt-.": "focus-view.tab-next",
             "ctrl-alt-.": "focus-view.toggle-overview",
+            "ctrl-alt-,": "focus-view.actions",
             "ctrl-alt-shift-o": "focus-view.leave",
             "ctrl-alt-f": "focus-view.toggle-zoom",
             **{f"custom-{direction}": f"focus-view.go:{direction}"

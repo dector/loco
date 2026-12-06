@@ -51,6 +51,7 @@ export default class FocusView extends View {
           if (command === "leave") this.leave();
           else if (command === "toggle-zoom") this.toggleZoom();
           else if (command === "toggle-overview") this.toggleOverview();
+          else if (command === "actions") openOverlay({ mod: MOD, props: { role: "actions" }, width: 420, height: 360 });
           else if (command === "tab-next" || command === "tab-prev") this.cycleTab(command === "tab-next" ? 1 : -1);
           else if (command.startsWith("go:")) this.navigate(command.slice(3));
         }
@@ -58,6 +59,15 @@ export default class FocusView extends View {
     }
     if (this.options().role === "toolbar-panel" && !checking()) {
       cx.timer.after(0, () => { this.toolbarVisible = true; cx.notify(); });
+    }
+    if (this.options().role === "actions") {
+      this.searching = false;
+      this.input = InputState.new({ placeholder: "Search actions…" });
+      this.input.on("change", (_event, cx) => {
+        this.filter = this.input.value(); this.at = 0; cx.notify();
+      });
+      this.input.on("submit", () => { if (this.actionEntries().length) this.close(); });
+      cx.timer.after(0, () => this.handle.focus());
     }
     if (this.options().role === "rename") {
       const cell = findCell(this.current(), this.options().cell);
@@ -588,6 +598,40 @@ export default class FocusView extends View {
         .child(this.button("focus-page-prev", "Previous", (_event, cx) => { this.page--; this.at = this.page * PAGE_SIZE; cx.notify(); }, this.page > 0))
         .child(this.button("focus-page-next", "Next", (_event, cx) => { this.page++; this.at = this.page * PAGE_SIZE; cx.notify(); }, this.page < pages - 1)));
   }
+  actionEntries() {
+    return Array.from({ length: 8 }, (_, index) => `NOP ${index + 1}`)
+      .filter(label => label.toLowerCase().includes(this.filter.toLowerCase()));
+  }
+  renderActions() {
+    const t = this.colors();
+    const entries = this.actionEntries();
+    this.at = Math.max(0, Math.min(this.at, entries.length - 1));
+    return v_flex().id("focus-actions").track_focus(this.handle).size_full().p(12).gap(4)
+      .bg(t.popover).text_color(t.foreground).text_size(12)
+      .on_key_down((event, cx) => {
+        const key = event.key;
+        if (key === "escape") {
+          if (this.searching) { this.searching = false; this.handle.focus(); cx.notify(); }
+          else this.close();
+        } else if (!this.searching && key === "/") {
+          this.searching = true; this.input.focus(); cx.notify();
+        } else if (key === "down" || key === "up" || (!this.searching && (key === "j" || key === "k"))) {
+          this.at = Math.max(0, Math.min(entries.length - 1, this.at + (key === "down" || key === "j" ? 1 : -1)));
+          cx.notify();
+        } else if (!this.searching && key === "enter") {
+          if (entries.length) this.close(); // Placeholder actions intentionally do nothing.
+        } else return;
+        cx.stop_propagation();
+      })
+      .when(this.searching, node => node.child(div().h(30).px(8).bg(t.input)
+        .child(Input.new(this.input).size_full().text_size(12).text_color(t.foreground))))
+      .children(entries.map((label, index) => div().id(`focus-action-${index}`).px(8).py(6).rounded(4)
+        .bg(index === this.at ? t.selected : t.popover).cursor_pointer()
+        .on_click(() => this.close()).child(label)))
+      .when(!entries.length, node => node.child(div().px(8).py(6).text_color(t.muted).child("No matching actions")))
+      .child(div().px(8).py(6).text_size(10).text_color(t.dim)
+        .child(this.searching ? "Type to filter · Esc navigation" : "j/k navigate · / search · Enter select · Esc close"));
+  }
   renderGrid() {
     const t = this.colors();
     const dimension = (label, field) => h_flex().items_center().gap(8)
@@ -611,6 +655,7 @@ export default class FocusView extends View {
       case "cell": return this.renderCell();
       case "empty": return this.renderEmpty();
       case "picker": return this.renderPicker();
+      case "actions": return this.renderActions();
       case "grid": return this.renderGrid();
       case "cell-menu": return this.renderCellMenu();
       case "rename": return this.renderRename();

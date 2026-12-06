@@ -104,9 +104,14 @@ def install(argv=None):
             for key, binding in {"alt-[": "focus-view.tab-prev", "alt-]": "focus-view.tab-next"}.items():
                 if context.get(key) == binding:
                     del context[key]
+            # Retire our previous action-dialog shortcuts, not user overrides.
+            for key in ("ctrl-alt-shift-,", "ctrl-alt-<", "ctrl-alt-shift-<"):
+                if context.get(key) == "focus-view.actions":
+                    del context[key]
             tab_bindings = {
                 "alt-,": "focus-view.tab-prev", "alt-.": "focus-view.tab-next",
                 "ctrl-alt-.": "focus-view.toggle-overview",
+                "ctrl-alt-,": "focus-view.actions",
             }
             for key, binding in tab_bindings.items():
                 if key in context and context[key] != binding:

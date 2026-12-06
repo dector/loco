@@ -70,6 +70,37 @@ function harness(role, tree = model.createLayout(), overrides = {}) {
   return { state, view, cx, input, click };
 }
 
+test('action dialog uses jk navigation and slash-activated search', () => {
+  const h = harness('actions');
+  const key = value => h.view.renderActions().events.on_key_down({ key: value }, h.cx);
+  assert.equal(h.view.searching, false);
+  key('j'); key('j'); key('k');
+  assert.equal(h.view.at, 1);
+  key('/');
+  assert.equal(h.view.searching, true);
+  key('j');
+  assert.equal(h.view.at, 1, 'jk must remain text while searching');
+  h.input.text = 'NOP 3';
+  h.input.handlers.change({}, h.cx);
+  assert.deepEqual(h.view.actionEntries(), ['NOP 3']);
+  key('escape');
+  assert.equal(h.view.searching, false);
+  assert.equal(h.state.handleFocused, true);
+  key('enter');
+  assert.deepEqual(h.state.closed, ['dialog']);
+  assert.deepEqual(h.state.calls, [], 'NOP must not execute a command');
+});
+
+test('action dialog handles empty results and closes on escape', () => {
+  const h = harness('actions');
+  h.input.text = 'missing';
+  h.input.handlers.change({}, h.cx);
+  h.view.renderActions().events.on_key_down({ key: 'enter' }, h.cx);
+  assert.deepEqual(h.state.closed, []);
+  h.view.renderActions().events.on_key_down({ key: 'escape' }, h.cx);
+  assert.deepEqual(h.state.closed, ['dialog']);
+});
+
 test('single-tab panels have no indicators; small dots follow panel focus colors', () => {
   const tree = model.createLayout(1, 1, [select(1)]);
   const h = harness('cell', tree, { theme: { foreground: '#abcdef' } });

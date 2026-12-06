@@ -15,7 +15,7 @@ root = Path(__file__).resolve().parent.parent
 binary = os.environ.get("HERDR_APP_BIN") or shutil.which("herdr-app")
 if not binary:
     raise SystemExit("Set HERDR_APP_BIN or put herdr-app on PATH.")
-roles = ["launch", "toolbar", "toolbar-panel", "cell", "empty", "picker", "picker-empty", "grid", "cell-menu", "rename", "cell-hover", "zoom-footer"]
+roles = ["launch", "toolbar", "toolbar-panel", "cell", "empty", "picker", "picker-empty", "actions", "grid", "cell-menu", "rename", "cell-hover", "zoom-footer"]
 with tempfile.TemporaryDirectory(prefix="herdr-focus-roles-") as temporary:
     for role in roles:
         folder = Path(temporary) / role
