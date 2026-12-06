@@ -71,7 +71,7 @@ function harness(role, tree = model.createLayout(), overrides = {}) {
 }
 
 test('split controls use local Lucide icons with directional labels and actions', () => {
-  const h = harness('cell', model.createLayout(1, 1));
+  const h = harness('cell', model.createLayout(1, 1), { theme: { foreground: '#ffffff' } });
   h.view.headerHovered = true;
   for (const [id, icon, label] of [
     ['focus-split-left', 'columns-2-plus-left', 'Split left'],
@@ -82,7 +82,11 @@ test('split controls use local Lucide icons with directional labels and actions'
     const button = byId(h.view.renderCell(), id);
     assert.equal(button._node.children[0]._node.asset, `mods/focus-view/icons/${icon}.svg`);
     assert.equal(button.styles.tooltip, label);
-    assert.equal(button._node.children[0].styles.text_color, model.ACTIVE_BORDER.color);
+    assert.equal(button._node.children[0].styles.text_color, '#ffffff');
+    button.events.on_hover(true, h.cx);
+    assert.equal(byId(h.view.renderCell(), id)._node.children[0].styles.text_color, model.ACTIVE_BORDER.color);
+    button.events.on_hover(false, h.cx);
+    assert.equal(byId(h.view.renderCell(), id)._node.children[0].styles.text_color, '#ffffff');
     h.click(id);
   }
   assert.equal(model.cells(h.state.tree).length, 5);
@@ -333,6 +337,15 @@ test('title side follows weighted horizontal position, including nested splits',
     assert.ok(byId(byId(hovered, `focus-footer-${side}`), 'focus-cell-controls'));
     assert.ok(byId(byId(hovered, `focus-footer-${side === 'left' ? 'right' : 'left'}`), 'focus-cell-title'));
     assert.equal(byId(byId(hovered, `focus-footer-${side}`), 'focus-cell-title'), null);
+    const controls = byId(hovered, 'focus-cell-controls');
+    assert.deepEqual(controls._node.children.map(child => child._node.id), [
+      'focus-tab-indicators', 'focus-split-left', 'focus-split-x', 'focus-split-up', 'focus-split-y',
+    ]);
+    const opposite = byId(hovered, `focus-footer-${side === 'left' ? 'right' : 'left'}`);
+    assert.deepEqual(byId(opposite, 'focus-cell-source-controls')._node.children.map(child => child._node.id), [
+      'focus-cell-title-wrap', 'focus-replace', 'focus-cell-menu',
+    ]);
+    assert.equal(byId(opposite, 'focus-tab-indicators'), null);
     assert.ok(byId(byId(hovered, 'focus-footer-center'), 'focus-status-spinner'));
   }
   tree = model.splitCell(tree, right.id, 'down');

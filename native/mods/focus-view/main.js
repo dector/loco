@@ -476,26 +476,31 @@ export default class FocusView extends View {
         .child(index === activeTab(cell) ? "●" : "○")));
     const titleGroup = h_flex().id("focus-cell-title-wrap").min_w(0).px(6)
       .child(h_flex().id("focus-cell-title-cluster").min_w(0).items_center().gap(6)
-        .when(indicatorWidth > 0 && side === "right", node => node.child(indicators))
+        .when(!this.headerHovered && indicatorWidth > 0 && side === "right", node => node.child(indicators))
         .child(div().id("focus-cell-title").min_w(0).px(6).py(1).rounded(3).bg("#80808026").truncate()
           .font_family(settings().font_family ?? "JetBrains Mono").font_weight(700)
           .text_size(11).text_color(active ? ACTIVE_BORDER.color : t.foreground).opacity(active ? 1 : 0.55)
           .child(this.headerHovered ? sourceTitle : title))
-        .when(indicatorWidth > 0 && side === "left", node => node.child(indicators)));
+        .when(!this.headerHovered && indicatorWidth > 0 && side === "left", node => node.child(indicators)));
     const controls = h_flex().id("focus-cell-controls").flex_none().items_center().gap(4).bg(background)
-      .child(this.button("focus-replace", selected ? "Replace" : "+ Add", () => this.picker(p.cell)))
+      .when(Boolean(this.headerHovered) && indicatorWidth > 0, node => node.child(indicators))
       .children(SPLITS.map(({ id, direction, icon, label }) =>
         this.button(`focus-split-${id}`, svg(`mods/focus-view/icons/${icon}.svg`).size(14)
-          .text_color(count < MAX_CELLS ? ACTIVE_BORDER.color : t.dim),
-          (_event, cx) => this.change(tree => splitCell(tree, p.cell, direction), cx), count < MAX_CELLS).tooltip(label)))
+          .text_color(count >= MAX_CELLS ? t.dim : this.splitHovered === id ? ACTIVE_BORDER.color : t.foreground),
+          (_event, cx) => this.change(tree => splitCell(tree, p.cell, direction), cx), count < MAX_CELLS).tooltip(label)
+          .on_hover((hovered, cx) => { this.splitHovered = hovered ? id : null; cx.notify(); })));
+    const sourceControls = h_flex().id("focus-cell-source-controls").min_w(0).items_center().gap(4).bg(background)
+      .when(Boolean(this.headerHovered), node => node.child(titleGroup))
+      .child(this.button("focus-replace", selected ? "Replace" : "+ Add", () => this.picker(p.cell)))
       .child(this.button("focus-cell-menu", "…", () => openOverlay({ mod: MOD, props: { role: "cell-menu", cell: p.cell }, width: 490, height: 550 })));
     // Equal-width side lanes keep status centered, independent of title length.
     const lane = (position, hasTitle) => h_flex().id(`focus-footer-${position}`).flex_1().min_w(0).overflow_hidden().items_center()
       .when(position === "right", node => node.justify_end())
-      .when(hasTitle && !this.headerHovered || !hasTitle && Boolean(this.headerHovered), node => node.child(titleGroup))
+      .when(hasTitle && !this.headerHovered, node => node.child(titleGroup))
+      .when(!hasTitle && Boolean(this.headerHovered), node => node.child(sourceControls))
       .when(hasTitle && Boolean(this.headerHovered), node => node.child(controls));
     return v_flex().id("focus-cell-header").track_focus(this.handle).size_full().min_w(0).bg(background).px(6).justify_center()
-      .on_hover((hovered, cx) => { this.headerHovered = hovered; cx.notify(); })
+      .on_hover((hovered, cx) => { this.headerHovered = hovered; if (!hovered) this.splitHovered = null; cx.notify(); })
       .on_mouse_down("left", () => this.focusCell(p.cell))
       .child(h_flex().items_center().min_w(0).w_full().h_full()
         .child(lane("left", side === "left"))
