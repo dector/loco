@@ -53,6 +53,75 @@ class InstallerTests(unittest.TestCase):
         backups = list((self.home / "focus-view-backups").glob("*/keys.json"))
         self.assertEqual(backups[0].read_text(), original)
 
+    def test_navigation_shortcuts_are_remapped_only_in_focus_view(self):
+        self.home.mkdir(parents=True)
+        keys = self.home / "keys.json"
+        original = {
+            "global": {
+                "alt-h": "pane.go:left", "alt-l": "pane.go:right",
+                "alt-k": "pane.go:up", "alt-j": "pane.go:down",
+                "ctrl-p": "app.palette", "alt-x": "pane.go:next",
+            },
+            "layout:focus-view": {
+                "ctrl-h": "pane.go:left", "ctrl-l": "pane.go:right",
+                "ctrl-k": "pane.go:up", "ctrl-j": "pane.go:down",
+                "alt-h": "custom.action", "alt-l": "pane.go:up",
+                "alt-k": None, "custom": {"action": "custom.action"},
+                "existing": "focus-view.go:right",
+            },
+            "terminal": {"alt-j": "send:test"},
+            "layout:main": {"alt-h": "pane.go:right"},
+        }
+        original_text = json.dumps(original) + "\n"
+        keys.write_text(original_text)
+        result = self.run_install("--skip-check")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        installed = json.loads(keys.read_text())
+        expected = json.loads(original_text)
+        expected["global"]["ctrl-alt-shift-o"] = "mod.open:focus-view"
+        expected["layout:focus-view"].update({
+            "ctrl-alt-shift-o": "focus-view.leave",
+            "ctrl-h": "focus-view.go:left", "ctrl-l": "focus-view.go:right",
+            "ctrl-k": "focus-view.go:up", "ctrl-j": "focus-view.go:down",
+            "alt-l": "focus-view.go:up", "alt-j": "focus-view.go:down",
+        })
+        self.assertEqual(installed, expected)
+        backups = list((self.home / "focus-view-backups").glob("*/keys.json"))
+        self.assertEqual(backups[0].read_text(), original_text)
+        # Rerunning neither replaces custom bindings nor changes migrated ones.
+        result = self.run_install("--skip-check")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(keys.read_text()), expected)
+
+    def test_global_navigation_remaps_all_directions_without_adding_defaults(self):
+        self.home.mkdir(parents=True)
+        keys = self.home / "keys.json"
+        bindings = {f"custom-{direction}": f"pane.go:{direction}"
+                    for direction in ("left", "right", "up", "down")}
+        keys.write_text(json.dumps({"global": bindings}))
+        result = self.run_install("--skip-check", "--shortcut")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        installed = json.loads(keys.read_text())
+        self.assertEqual(installed["layout:focus-view"], {
+            "ctrl-alt-shift-o": "focus-view.leave",
+            **{f"custom-{direction}": f"focus-view.go:{direction}"
+               for direction in ("left", "right", "up", "down")},
+        })
+        self.assertEqual(installed["global"], {
+            **bindings, "ctrl-alt-shift-o": "mod.open:focus-view",
+        })
+
+    def test_no_shortcut_leaves_navigation_bindings_byte_for_byte(self):
+        self.home.mkdir(parents=True)
+        keys = self.home / "keys.json"
+        original = ('{"global":{"alt-h":"pane.go:left"}, '
+                    '"layout:focus-view":{"alt-j":"pane.go:down"}}\n')
+        keys.write_text(original)
+        result = self.run_install("--skip-check", "--no-shortcut")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(keys.read_text(), original)
+        self.assertFalse(list((self.home / "focus-view-backups").glob("*/keys.json")))
+
     def test_normal_install_registers_shortcut_unless_opted_out(self):
         self.home.mkdir(parents=True)
         keys = self.home / "keys.json"

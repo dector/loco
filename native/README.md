@@ -62,8 +62,17 @@ Or manually merge these bindings into `~/.config/herdr-app/keys.json` (keep the 
 }
 ```
 
+### Directional navigation shortcuts
+
+The installer also maps your existing `pane.go:left`, `pane.go:right`, `pane.go:up`, and `pane.go:down` shortcuts to `focus-view.go:left`, `focus-view.go:right`, `focus-view.go:up`, and `focus-view.go:down` in `layout:focus-view`. This lets those shortcuts navigate the board's terminal cells. It uses your actual key chords, not hard-coded defaults. Global bindings and other contexts remain unchanged; existing Focus View native navigation bindings are migrated, while custom/non-navigation overrides are preserved.
+
+**Rerun the installer on your desktop to install these mappings**, even if the mod code has already hot-reloaded. Rerun it after changing your native navigation shortcuts, and review existing layout-specific overrides: the installer does not overwrite custom bindings (including previously installed `focus-view.go:*` bindings). `--no-shortcut` skips all key edits, including navigation remapping. If `keys.json` does not exist, start Herdr once and rerun the installer.
+
+Native `pane.go:*` actions, including `herdr-app do pane.go ...` CLI calls, still operate on Herdr's native pane tree, not Focus View's composed terminal cells. The installer only changes layout-scoped keyboard bindings; it does not change the native CLI action's behavior.
+
 ## Controls
 
+- Directional shortcuts move between live, assigned cells using the board's split geometry, preferring cells aligned with the current one. Empty/offline cells are skipped; navigation does not wrap at the board edge.
 - The focused terminal cell has a **2px accent border**, an accented header underline, and a **● Focused** label. Clicking the header title focuses its terminal. The enclosing border follows actual terminal focus within 250ms, including Herdr versions that do not propagate embedded-terminal focus to layout containers.
 - **+ Add** in an empty cell: searchable picker across all spaces, tabs, and connected machines.
 - **Replace**: switch that cell's terminal.

@@ -292,3 +292,23 @@ test('hotkey entry switches immediately with no confirmation and leave restores 
   h.state.props.role = 'toolbar'; h.click('focus-leave');
   assert.deepEqual(h.state.calls.at(-1), { command: 'layout.switch', args: { name: 'terminals' } });
 });
+
+
+test('toolbar receives directional commands and focuses only live board terminals', async () => {
+  const h = harness('toolbar', model.createLayout(2, 1, [select(1), select(2)]), { focused: { terminal: 't1' } });
+  h.state.tasks[0]();
+  h.state.commandWaiters.shift()('go:right');
+  await Promise.resolve();
+  assert.deepEqual(h.state.calls, [{ command: 'pane.focus', args: { terminal: 't2' } }]);
+  assert.equal(h.state.shared.get('focus-view.active-terminal'), 't2');
+  h.state.calls = [];
+  h.state.terminals[1].state = 'offline';
+  h.view.navigate('right');
+  h.view.navigate('left');
+  h.view.navigate('bogus');
+  assert.deepEqual(h.state.calls, []);
+  h.state.shared.set('layout', 'main');
+  h.state.commandWaiters.shift()('go:right');
+  await Promise.resolve();
+  assert.deepEqual(h.state.calls, []);
+});

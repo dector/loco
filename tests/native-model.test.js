@@ -271,3 +271,22 @@ test('catalog includes all tabs across spaces, unsupported mods and unavailable 
   assert.equal(catalog(spaces, panes, terminals, 'Mods')[0].unsupportedCount, 1);
   assert.equal(JSON.stringify({ spaces, panes, terminals }), before);
 });
+
+
+test('directional navigation follows grids, weights and nested splits without mutation', async () => {
+  const { directionalTerminal: go } = await import('../native/mods/focus-view/model.js');
+  const tree = freeze(createLayout(2, 2, [1, 2, 3, 4].map(chosen)));
+  const live = new Set(addresses(tree));
+  for (const [from, direction, to] of [[1, 'right', 2], [2, 'left', 1], [1, 'down', 3], [3, 'up', 1], [4, 'up', 2]]) {
+    assert.equal(go(tree, chosen(from).terminal, direction, live), chosen(to).terminal);
+  }
+  for (const direction of ['left', 'up', 'invalid']) assert.equal(go(tree, chosen(1).terminal, direction, live), null);
+  assert.equal(go(tree, 'unassigned', 'right', live), null);
+  assert.equal(go(tree, chosen(1).terminal, 'right', new Set()), null);
+  let split = createLayout(2, 1, [chosen(1), chosen(2)]);
+  split = splitCell(split, cells(split)[0].id, 'down');
+  split = assignCell(split, cells(split)[1].id, chosen(3));
+  assert.equal(go(split, chosen(1).terminal, 'down', live), chosen(3).terminal);
+  assert.equal(go(split, chosen(3).terminal, 'right', live), chosen(2).terminal);
+  assert.equal(go(split, chosen(1).terminal, 'right', new Set([chosen(3).terminal])), null);
+});

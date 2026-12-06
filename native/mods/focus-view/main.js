@@ -1,7 +1,7 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { theme, props, layout, layouts, spaces, panes, terminals, run, shared, setShared, openOverlay, closeOverlay, checking, focused, terminalRows, nextCommand, window as appWindow } from "herdr";
-import { MOD, ROOT, MAX_CELLS, normalizeLayout, highlightFocus, cells, findCell, selection, splitCell, removeCell, assignCell, reshape, addCell, catalog } from "./model.js";
+import { MOD, ROOT, MAX_CELLS, normalizeLayout, highlightFocus, cells, findCell, selection, splitCell, removeCell, assignCell, reshape, addCell, catalog, directionalTerminal } from "./model.js";
 
 // Native GPUI only. Cells attach existing terminal sessions; no sessions are spawned,
 // moved, killed, or relabelled by this mod.
@@ -36,7 +36,9 @@ export default class FocusView extends View {
       cx.spawn(async () => {
         for (;;) {
           const command = await nextCommand();
-          if (command === "leave" && shared("layout") === MOD) this.leave();
+          if (shared("layout") !== MOD) continue;
+          if (command === "leave") this.leave();
+          else if (command.startsWith("go:")) this.navigate(command.slice(3));
         }
       });
     }
@@ -124,6 +126,17 @@ export default class FocusView extends View {
     } catch (error) {
       this.error = String(error?.message ?? error);
     } finally { this.restorePending = false; }
+  }
+  navigate(direction) {
+    if (checking() || shared("layout") !== MOD || !appWindow()?.visible) return;
+    this.attempt(() => {
+      const live = new Set(terminals().filter(item => item.state === "live").map(item => item.address));
+      const target = directionalTerminal(this.current(), focused()?.terminal, direction, live);
+      if (target) {
+        run("pane.focus", { terminal: target });
+        setShared(ACTIVE_KEY, target);
+      }
+    });
   }
   leave() {
     this.saveFocus();

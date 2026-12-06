@@ -144,6 +144,45 @@ export function highlightFocus(layout, terminal) {
   }
   return result;
 }
+// Project the authored split tree into board coordinates. Navigation stays in
+// this composition: empty/offline cells are not keyboard destinations.
+export function directionalTerminal(layout, terminal, direction, live) {
+  const axis = { left: 0, right: 0, up: 1, down: 1 }[direction];
+  if (axis === undefined) return null;
+  const result = normalizeLayout(layout);
+  const boxes = [];
+  function walk(node, x, y, width, height) {
+    if (node.hidden) return;
+    if (isCell(node)) {
+      boxes.push({ terminal: selection(node)?.terminal, x, y, width, height });
+      return;
+    }
+    const children = (node.children || []).filter(child => !child.hidden);
+    const total = children.reduce((sum, child) => sum + (child.size?.weight ?? child.size?.px ?? 1), 0);
+    let offset = 0;
+    for (const child of children) {
+      const share = (child.size?.weight ?? child.size?.px ?? 1) / total;
+      if (node.type === 'row') walk(child, x + width * offset, y, width * share, height);
+      else walk(child, x, y + height * offset, width, height * share);
+      offset += share;
+    }
+  }
+  walk(result.children[1], 0, 0, 1, 1);
+  const from = boxes.find(box => box.terminal === terminal);
+  if (!from) return null;
+  const sign = direction === 'left' || direction === 'up' ? -1 : 1;
+  const center = box => axis === 0 ? box.x + box.width / 2 : box.y + box.height / 2;
+  const cross = box => axis === 0 ? [box.y, box.y + box.height] : [box.x, box.x + box.width];
+  const [start, end] = cross(from);
+  const candidates = boxes.filter(box => box !== from && box.terminal && live.has(box.terminal) && sign * (center(box) - center(from)) > 1e-9)
+    .map(box => {
+      const [a, b] = cross(box);
+      return { box, aligned: Math.min(end, b) - Math.max(start, a) > 1e-9,
+        distance: Math.abs(center(box) - center(from)), cross: Math.abs((a + b - start - end) / 2) };
+    });
+  candidates.sort((a, b) => Number(b.aligned) - Number(a.aligned) || a.distance - b.distance || a.cross - b.cross);
+  return candidates[0]?.box.terminal ?? null;
+}
 function editable(layout, id) {
   const result = normalizeLayout(layout);
   if (id !== undefined && !findCell(result, id)) throw new Error(`Focus cell not found: ${id}`);

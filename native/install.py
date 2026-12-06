@@ -83,6 +83,16 @@ def install(argv=None):
                 parser.error(f"{chord} already has a Focus View binding; keys.json was left untouched")
             bindings[chord] = action
             context[chord] = leave_action
+            navigation = {
+                f"pane.go:{direction}": f"focus-view.go:{direction}"
+                for direction in ("left", "right", "up", "down")
+            }
+            # Layout bindings take precedence, including custom/non-navigation
+            # overrides. Only remap effective native navigation shortcuts here;
+            # global bindings and every other context remain untouched.
+            for key, binding in {**bindings, **context}.items():
+                if isinstance(binding, str) and binding in navigation:
+                    context[key] = navigation[binding]
             keys_text = json.dumps(keys, indent=2) + "\n"
         except (ValueError, OSError) as error:
             parser.error(f"Cannot update keys.json; left untouched: {error}")
