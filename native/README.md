@@ -64,7 +64,7 @@ Or manually merge these bindings into `~/.config/herdr-app/keys.json` (keep the 
 
 ### Panel fullscreen shortcut
 
-**Ctrl+Alt+F** toggles the active terminal panel to fill the board and back, preserving split sizes and assignments. Other sessions keep running. Editing the board or leaving Focus View restores the full board first. The binding applies only in Focus View; rerun the installer on your desktop to register it (`--no-shortcut` skips it). Conflicting Focus View bindings are refused.
+**Ctrl+Alt+F** opens the active terminal in a fullscreen overlay; press it again or click **Restore** to return. The original board stays mounted underneath with unchanged splits, sizes, and assignments, so unrelated terminal views are not detached and replayed. Only the expanded session changes terminal size and may redraw. Esc is passed to the terminal, not used to close fullscreen. Directional board navigation pauses while fullscreen; editing the board or leaving Focus View closes fullscreen first. No Herdr rebuild is needed. The binding applies only in Focus View; rerun the installer on your desktop to register it (`--no-shortcut` skips it). Conflicting Focus View bindings are refused.
 
 ### Directional navigation shortcuts
 

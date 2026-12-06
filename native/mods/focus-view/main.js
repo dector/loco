@@ -1,7 +1,7 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { theme, props, layout, layouts, spaces, panes, terminals, run, shared, setShared, openOverlay, closeOverlay, checking, focused, terminalRows, nextCommand, window as appWindow } from "herdr";
-import { MOD, ROOT, MAX_CELLS, PANEL_RADIUS, ACTIVE_BORDER, normalizeLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, catalog, directionalTerminal, panelVisibility, zoomPanel, restorePanelVisibility } from "./model.js";
+import { MOD, ROOT, MAX_CELLS, PANEL_RADIUS, ACTIVE_BORDER, normalizeLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, catalog, directionalTerminal, restorePanelVisibility } from "./model.js";
 
 // Native GPUI only. Cells attach existing terminal sessions; no sessions are spawned,
 // moved, killed, or relabelled by this mod.
@@ -34,6 +34,7 @@ export default class FocusView extends View {
       this.restorePending = true;
       cx.timer.after(0, () => {
         if (shared("layout") === MOD) run("layout.resize", { id: "fv-toolbar", px: 4 });
+        this.restoreZoom();
         this.restoreFocus();
       });
       cx.spawn(async () => {
@@ -68,7 +69,16 @@ export default class FocusView extends View {
 
   // Read on every render so native light/dark and custom theme changes stay live.
   colors() { return theme(); }
-  close() { const id = this.options().overlay; if (id) closeOverlay(id); }
+  close(cx) {
+    const id = this.options().overlay;
+    if (cx) {
+      // View.close(cx) is the host lifecycle hook, including when a native
+      // pane/tab-close shortcut dismisses our dialog. Do not recursively close.
+      if (this.options().role === "zoom-footer" && shared(ZOOM_KEY)?.overlay === id) setShared(ZOOM_KEY, null);
+      return;
+    }
+    if (id) closeOverlay(id);
+  }
   current() { return normalizeLayout(layout()); }
   attempt(action, cx) {
     try { action(); this.error = ""; }
@@ -132,7 +142,7 @@ export default class FocusView extends View {
     } finally { this.restorePending = false; }
   }
   navigate(direction) {
-    if (checking() || shared("layout") !== MOD || !appWindow()?.visible) return;
+    if (checking() || shared("layout") !== MOD || !appWindow()?.visible || shared(ZOOM_KEY)?.overlay) return;
     this.attempt(() => {
       const live = new Set(terminals().filter(item => item.state === "live").map(item => item.address));
       const target = directionalTerminal(this.current(), focused()?.terminal, direction, live);
@@ -142,28 +152,54 @@ export default class FocusView extends View {
       }
     });
   }
-  restoreZoom() {
+  restoreZoom(overlay) {
     const saved = shared(ZOOM_KEY);
+    if (overlay && saved?.overlay !== overlay) { closeOverlay(overlay); return; }
     if (!saved) return;
-    run("layout.set", { layout: restorePanelVisibility(this.current(), saved.visibility) });
+    // Recover boards hidden by the older zoom implementation on hot reload.
+    if (saved.visibility) run("layout.set", { layout: restorePanelVisibility(this.current(), saved.visibility) });
+    if (saved.overlay) closeOverlay(saved.overlay);
     setShared(ZOOM_KEY, null);
+    if (shared("layout") === MOD && saved.terminal &&
+        cells(this.current()).some(cell => selection(cell)?.terminal === saved.terminal) &&
+        terminals().some(item => item.address === saved.terminal && item.state === "live")) {
+      run("pane.focus", { terminal: saved.terminal });
+    }
   }
   toggleZoom() {
     if (checking() || shared("layout") !== MOD || !appWindow()?.visible) return;
     this.attempt(() => {
+      if (shared(ZOOM_KEY)) { this.restoreZoom(); return; }
       const terminal = focused()?.terminal;
-      if (shared(ZOOM_KEY)) {
-        this.restoreZoom();
-      } else {
-        const tree = this.current();
-        const cell = cells(tree).find(cell => terminal && selection(cell)?.terminal === terminal);
-        if (!cell) return;
-        const visibility = panelVisibility(tree);
-        run("layout.set", { layout: zoomPanel(tree, cell.id) });
-        setShared(ZOOM_KEY, { visibility });
-      }
-      if (terminal) run("pane.focus", { terminal });
+      const cell = cells(this.current()).find(cell => terminal && selection(cell)?.terminal === terminal);
+      if (!cell || !terminals().some(item => item.address === terminal && item.state === "live")) return;
+      const header = cell.children.find(child => child.content?.props?.role === "cell");
+      // A second view of the same session, above the unchanged board. Never
+      // hide or resize board nodes: hidden composition views detach in Herdr.
+      // Dialog layout terminals receive focus automatically; Esc stays with
+      // the terminal rather than dismissing the overlay.
+      const overlay = openOverlay({ kind: "dialog", modal: true, frame: "none", width: 1, height: 1,
+        layout: { id: "fv-zoom", type: "column", resizable: false, children: [
+          { id: "fv-zoom-terminal", type: "block", content: { terminal } },
+          { id: "fv-zoom-footer", type: "block", size: { px: 28 }, content: { mod: MOD,
+            props: { role: "zoom-footer", terminal, title: header?.content.props.name || terminal } } },
+        ] } });
+      setShared(ZOOM_KEY, { overlay, terminal });
+      setShared(ACTIVE_KEY, terminal);
     });
+  }
+  renderZoomFooter() {
+    // Dialogs outlive layout switches. This copy lives inside the dialog, so
+    // it can react and close even after the board's toolbar is unmounted.
+    if (!checking() && shared("layout") !== MOD) {
+      this.attempt(() => this.restoreZoom(this.options().overlay));
+      return div().size_full();
+    }
+    return h_flex().id("focus-zoom-footer").size_full().min_w(0).items_center().gap(10).px(8)
+      .bg(this.colors().background).text_color(this.colors().foreground).text_size(11)
+      .child(div().flex_1().truncate().child(this.options().title || this.options().terminal || "Panel"))
+      .child(this.button("focus-zoom-restore", "Restore · Ctrl+Alt+F", (_event, cx) =>
+        this.attempt(() => this.restoreZoom(this.options().overlay), cx)));
   }
   leave() {
     this.saveFocus();
@@ -213,6 +249,10 @@ export default class FocusView extends View {
     });
   }
   renderToolbar() {
+    const zoom = shared(ZOOM_KEY);
+    if (!checking() && zoom?.overlay && !terminals().some(item => item.address === zoom.terminal && item.state === "live")) {
+      this.restoreZoom();
+    }
     this.syncFocusBorder();
     this.saveFocus();
     this.remember(focused()?.terminal);
@@ -422,6 +462,7 @@ export default class FocusView extends View {
     switch (this.options().role) {
       case "toolbar": return this.renderToolbar();
       case "toolbar-panel": return this.renderToolbarPanel();
+      case "zoom-footer": return this.renderZoomFooter();
       case "cell": return this.renderCell();
       case "empty": return this.renderEmpty();
       case "picker": return this.renderPicker();

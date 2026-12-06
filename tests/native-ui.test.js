@@ -53,7 +53,7 @@ function harness(role, tree = model.createLayout(), overrides = {}) {
     layouts: () => ['main', 'terminals', 'focus-view'], spaces: () => state.spaces, panes: () => state.panes, terminals: () => state.terminals,
     run: (command, args) => { state.calls.push({ command, args }); if (command === 'layout.set') state.tree = args.layout; },
     shared: key => state.shared.get(key), setShared: (key, value) => state.shared.set(key, value),
-    openOverlay: spec => state.overlays.push(spec), closeOverlay: id => state.closed.push(id), ...model,
+    openOverlay: spec => { state.overlays.push(spec); return `overlay-${state.overlays.length}`; }, closeOverlay: id => state.closed.push(id), ...model,
   };
   const source = readFileSync(new URL('../native/mods/focus-view/main.js', import.meta.url), 'utf8')
     .split('\n').filter(line => !line.startsWith('import ')).join('\n').replace('export default class FocusView', 'return class FocusView');
@@ -70,25 +70,36 @@ function harness(role, tree = model.createLayout(), overrides = {}) {
   return { state, view, cx, input, click };
 }
 
-test('zoom command expands the active panel and restores exact split geometry', async () => {
+test('zoom uses a fullscreen terminal overlay without hiding or replacing the board', async () => {
   const tree = model.createLayout(2, 2, [select(1), select(2)]);
   tree.children[1].children[0].size = { weight: 3 };
   tree.children[1].children[1].size = { weight: 2 };
   const h = harness('toolbar', tree, { focused: { terminal: 't2' } });
   const before = structuredClone(h.state.tree);
   h.state.tasks[0]();
-  h.state.commandWaiters.shift()('toggle-zoom');
-  await Promise.resolve();
-  const board = h.state.tree.children[1];
-  assert.equal(board.children[1].hidden, true);
-  assert.equal(board.children[0].children[0].hidden, true);
-  assert.equal(board.children[0].children[1].hidden, false);
-  assert.deepEqual(board.children[0].size, { weight: 3 });
-  assert.equal(h.state.calls.at(-1).command, 'pane.focus');
-  h.state.commandWaiters.shift()('toggle-zoom');
-  await Promise.resolve();
+  for (let i = 0; i < 3; i++) {
+    h.state.commandWaiters.shift()('toggle-zoom');
+    await Promise.resolve();
+    const spec = h.state.overlays.at(-1);
+    assert.equal(spec.kind, 'dialog');
+    assert.equal(spec.modal, true);
+    assert.equal(spec.frame, 'none');
+    assert.equal(spec.width, 1);
+    assert.equal(spec.height, 1);
+    assert.deepEqual(spec.layout.children[0].content, { terminal: 't2' });
+    assert.equal(spec.layout.children[1].content.props.role, 'zoom-footer');
+    assert.equal(h.state.tree, tree, 'keep the original board mounted');
+    assert.deepEqual(h.state.tree, before);
+    h.view.navigate('left');
+    assert.equal(h.state.calls.length, i, 'do not navigate the board beneath fullscreen');
+    h.state.commandWaiters.shift()('toggle-zoom');
+    await Promise.resolve();
+    assert.deepEqual(h.state.calls.at(-1), { command: 'pane.focus', args: { terminal: 't2' } });
+    assert.equal(h.state.closed.at(-1), `overlay-${i + 1}`);
+    assert.equal(h.state.shared.get('focus-view.panel-zoom'), null);
+  }
+  assert.ok(h.state.calls.every(call => call.command === 'pane.focus'), 'never mutate board layout for zoom');
   assert.deepEqual(h.state.tree, before);
-  assert.equal(h.state.shared.get('focus-view.panel-zoom'), null);
 });
 
 test('zoom ignores unrelated focus and background windows; edits and leaving restore the board', () => {
@@ -114,10 +125,79 @@ test('zoom ignores unrelated focus and background windows; edits and leaving res
 test('zoom restoration preserves pre-existing hidden flags', () => {
   const tree = model.createLayout(2, 1, [select(1), select(2)]);
   model.cells(tree)[1].hidden = true;
+  const before = structuredClone(tree);
   const h = harness('toolbar', tree, { focused: { terminal: 't1' } });
   h.view.toggleZoom();
   h.view.toggleZoom();
-  assert.deepEqual(h.state.tree, tree);
+  assert.deepEqual(h.state.tree, before);
+});
+
+test('fullscreen footer restores the board, but a stale footer cannot close newer zoom', () => {
+  const h = harness('zoom-footer', model.createLayout(2, 1, [select(1), select(2)]));
+  h.state.shared.set('focus-view.panel-zoom', { overlay: 'dialog', terminal: 't1' });
+  h.click('focus-zoom-restore');
+  assert.deepEqual(h.state.closed, ['dialog']);
+  assert.equal(h.state.shared.get('focus-view.panel-zoom'), null);
+  assert.deepEqual(h.state.calls.at(-1), { command: 'pane.focus', args: { terminal: 't1' } });
+  h.state.shared.set('focus-view.panel-zoom', { overlay: 'newer', terminal: 't2' });
+  h.click('focus-zoom-restore');
+  assert.equal(h.state.shared.get('focus-view.panel-zoom').overlay, 'newer');
+  assert.equal(h.state.calls.length, 1);
+});
+
+test('host dismissal clears zoom state and the next toggle opens fullscreen immediately', () => {
+  const h = harness('toolbar', model.createLayout(2, 1, [select(1), select(2)]), { focused: { terminal: 't1' } });
+  h.view.toggleZoom();
+  const footer = harness('zoom-footer', h.state.tree, { shared: h.state.shared,
+    props: { role: 'zoom-footer', overlay: 'overlay-1', terminal: 't1' } });
+  footer.view.close(footer.cx);
+  assert.equal(h.state.shared.get('focus-view.panel-zoom'), null);
+  assert.deepEqual(footer.state.closed, [], 'lifecycle hook must not close recursively');
+  h.view.navigate('right');
+  assert.equal(h.state.calls.at(-1).args.terminal, 't2');
+  h.view.toggleZoom();
+  assert.equal(h.state.overlays.length, 2);
+  assert.equal(h.state.shared.get('focus-view.panel-zoom').overlay, 'overlay-2');
+  footer.view.close(footer.cx);
+  assert.equal(h.state.shared.get('focus-view.panel-zoom').overlay, 'overlay-2', 'late teardown cannot clear a new zoom');
+});
+
+test('fullscreen footer closes independently after a host layout switch', () => {
+  const h = harness('zoom-footer', model.createLayout(2, 1, [select(1), select(2)]));
+  h.state.shared.set('focus-view.panel-zoom', { overlay: 'dialog', terminal: 't1' });
+  h.state.shared.set('layout', 'main');
+  h.view.renderZoomFooter();
+  assert.deepEqual(h.state.closed, ['dialog']);
+  assert.equal(h.state.shared.get('focus-view.panel-zoom'), null);
+  assert.deepEqual(h.state.calls, [], 'do not refocus terminals in the destination layout');
+});
+
+test('ending a zoomed terminal clears stale overlay state without rewriting the board', () => {
+  const h = harness('toolbar', model.createLayout(2, 1, [select(1), select(2)]), { focused: { terminal: 't1' } });
+  h.view.toggleZoom();
+  h.state.terminals[0].state = 'ended';
+  h.view.syncFocusBorder = () => {};
+  h.view.renderToolbar();
+  assert.equal(h.state.shared.get('focus-view.panel-zoom'), null);
+  assert.deepEqual(h.state.closed, ['overlay-1']);
+  assert.equal(h.state.calls.length, 0);
+  h.state.focused = { terminal: 't2' };
+  h.view.toggleZoom();
+  assert.equal(h.state.overlays.at(-1).layout.children[0].content.terminal, 't2');
+});
+
+test('toolbar startup recovers boards hidden by the older zoom implementation', () => {
+  const tree = model.createLayout(2, 1, [select(1), select(2)]);
+  const visibility = [];
+  const walk = node => { visibility.push({ id: node.id }); for (const child of node.children || []) walk(child); };
+  walk(tree.children[1]);
+  const before = structuredClone(tree);
+  model.cells(tree)[1].hidden = true;
+  const h = harness('toolbar', tree);
+  h.state.shared.set('focus-view.panel-zoom', { visibility });
+  h.state.deferred.shift()();
+  assert.deepEqual(h.state.tree, before);
+  assert.equal(h.state.shared.get('focus-view.panel-zoom'), null);
 });
 
 test('top-edge reveal overlays the board without resizing it and slides away on exit', () => {
