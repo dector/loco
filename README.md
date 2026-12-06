@@ -1,6 +1,13 @@
-# Native Herdr Focus View
+# Loco
+
+<p align="center">
+  <img src="docs/Loco.webp" alt="Loco" width="640">
+</p>
+
+:robot: Vibetalk:
 
 One native, resizable view of existing terminals from multiple spaces and tabs. Nested subdivisions, per-cell **+ Add** picker, grid controls, and saved layouts. No replacement app shell, HTML embed, network port, or Rust build.
+
 
 ## Install
 
