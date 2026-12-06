@@ -135,15 +135,6 @@ export function normalizeLayout(layout) {
   }
   return assertFocus(result);
 }
-// Embedded terminal focus does not reach container focus styles in some Herdr
-// versions. Paint the ordinary border from focused().terminal instead.
-export function highlightFocus(layout, terminal) {
-  const result = normalizeLayout(layout);
-  for (const cell of cells(result)) {
-    cell.border = { width: 2, color: terminal && selection(cell)?.terminal === terminal ? 'accent' : 'border' };
-  }
-  return result;
-}
 // Project the authored split tree into board coordinates. Navigation stays in
 // this composition: empty/offline cells are not keyboard destinations.
 export function directionalTerminal(layout, terminal, direction, live) {

@@ -1,7 +1,7 @@
 import { View, div } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { theme, props, layout, layouts, spaces, panes, terminals, run, shared, setShared, openOverlay, closeOverlay, checking, focused, terminalRows, nextCommand, window as appWindow } from "herdr";
-import { MOD, ROOT, MAX_CELLS, normalizeLayout, highlightFocus, cells, findCell, selection, splitCell, removeCell, assignCell, reshape, addCell, catalog, directionalTerminal } from "./model.js";
+import { MOD, MAX_CELLS, normalizeLayout, cells, findCell, selection, splitCell, removeCell, assignCell, reshape, addCell, catalog, directionalTerminal } from "./model.js";
 
 // Native GPUI only. Cells attach existing terminal sessions; no sessions are spawned,
 // moved, killed, or relabelled by this mod.
@@ -32,7 +32,6 @@ export default class FocusView extends View {
       // let the host's default first-pane focus overwrite our saved panel.
       this.restorePending = true;
       cx.timer.after(0, () => this.restoreFocus());
-      cx.timer.every(250, cx => this.reconcile(cx));
       cx.spawn(async () => {
         for (;;) {
           const command = await nextCommand();
@@ -55,19 +54,6 @@ export default class FocusView extends View {
   colors() { return { ...FALLBACK, ...theme() }; }
   close() { const id = this.options().overlay; if (id) closeOverlay(id); }
   current() { return normalizeLayout(layout()); }
-  reconcile(cx) {
-    if (checking() || !appWindow()?.visible) return;
-    const original = layout();
-    if (original?.id !== ROOT) return;
-    try {
-      const recovered = highlightFocus(original, focused()?.terminal);
-      if (JSON.stringify(recovered) !== JSON.stringify(original)) run("layout.set", { layout: recovered });
-    } catch (error) {
-      // Do not guess at repairs for unrelated corruption or overwrite that file.
-      const message = String(error?.message ?? error);
-      if (this.error !== message) { this.error = message; cx?.notify(); }
-    }
-  }
   attempt(action, cx) {
     try { action(); this.error = ""; }
     catch (error) { this.error = String(error?.message ?? error); }

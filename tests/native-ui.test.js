@@ -201,50 +201,30 @@ test('stale dialogs and non-focus layouts cannot be edited', () => {
   h.view.change(model.addCell, h.cx);
   assert.match(h.view.error, /Invalid focus layout/); assert.equal(h.state.calls.length, 0);
 });
-test('focus workaround paints enclosing borders without host focus ancestry and avoids repeated writes', () => {
+test('focus changes use native styling without polling or layout writes', () => {
   const h = harness('toolbar', model.createLayout(2, 1, [select(1), select(2)]));
-  h.state.focused = { terminal: 't1', pane: null };
-  h.state.timers[0](h.cx);
-  assert.deepEqual(model.cells(h.state.tree).map(cell => cell.border.color), ['accent', 'border']);
-  h.state.timers[0](h.cx);
-  assert.equal(h.state.calls.length, 1);
-  h.state.focused = { terminal: 't2', pane: null };
-  h.state.timers[0](h.cx);
-  assert.deepEqual(model.cells(h.state.tree).map(cell => cell.border.color), ['border', 'accent']);
-  h.state.focused = null;
-  h.state.timers[0](h.cx);
-  assert.deepEqual(model.cells(h.state.tree).map(cell => cell.border.color), ['border', 'border']);
-  h.state.timers[0](h.cx);
-  assert.equal(h.state.calls.length, 3);
+  assert.equal(h.state.timers.length, 0);
+  for (const terminal of ['t1', 't2', null]) {
+    h.state.focused = terminal ? { terminal } : null;
+    h.view.render();
+  }
+  assert.equal(h.state.calls.length, 0);
+  assert.ok(model.cells(h.state.tree).every(cell => cell.focus.border.color === 'accent'));
 });
 
-test('native terminal closure leaves all controls usable before and after reconciliation', () => {
+test('native terminal closure is normalized on the next explicit edit', () => {
   const h = harness('toolbar', model.createLayout(2, 1, [select(1), select(2)]));
   const first = model.cells(h.state.tree)[0];
   first.children.splice(1, 1); // Native confirmed-closed remove_slot(bodyId).
-  assert.equal(h.state.timers.length, 1);
-  h.state.timers[0](h.cx);
-  model.assertFocus(h.state.tree);
-  assert.equal(model.selection(model.findCell(h.state.tree, first.id)), null);
+  assert.equal(h.state.timers.length, 0);
+  assert.equal(model.selection(model.findCell(h.view.current(), first.id)), null);
   assert.equal(model.cells(h.state.tree).length, 2);
-  assert.deepEqual(h.state.calls.map(call => call.command), ['layout.set']);
-  h.state.timers[0](h.cx); // Idempotent: no repeated file writes or reattachments.
-  assert.equal(h.state.calls.length, 1);
+  assert.equal(h.state.calls.length, 0);
   h.state.props.role = 'cell';
   h.click('focus-replace');
   assert.equal(h.state.overlays.at(-1).props.cell, first.id);
   h.click('focus-split-x');
   assert.equal(model.cells(h.state.tree).length, 3);
-});
-test('lifecycle reconciliation is skipped in checks, while hidden, or in another layout', () => {
-  const h = harness('toolbar');
-  h.state.tree.resizable = true;
-  h.state.isChecking = true; h.view.reconcile(h.cx);
-  assert.equal(h.state.calls.length, 0);
-  h.state.isChecking = false; h.state.visible = false; h.view.reconcile(h.cx);
-  assert.equal(h.state.calls.length, 0);
-  h.state.visible = true; h.state.tree = { id: 'main' }; h.view.reconcile(h.cx);
-  assert.equal(h.state.calls.length, 0);
 });
 test('leaving and reopening restores the selected panel, not the host default', () => {
   const tree = model.createLayout(2, 1, [select(1), select(2)]);
