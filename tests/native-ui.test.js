@@ -70,6 +70,29 @@ function harness(role, tree = model.createLayout(), overrides = {}) {
   return { state, view, cx, input, click };
 }
 
+test('tab Move picks another cell, cancels safely, and appends the active tab', () => {
+  const tree = model.createLayout(2, 1, [select(1), select(2)]);
+  const [source, destination] = model.cells(tree).map(cell => cell.id);
+  const h = harness('actions', tree);
+  h.view.setActionMenu('tabs', h.cx);
+  h.view.chooseAction('Move', h.cx);
+  assert.equal(h.view.moveTabSource, source);
+  assert.equal(h.view.movingCell, null);
+  assert.equal(byId(h.view.render(), `focus-move-tab-${source}`), null);
+  h.click('focus-move-tab-cancel');
+  assert.equal(h.view.actionMenu, 'tabs');
+  assert.equal(h.state.tree, tree);
+  h.view.chooseAction('Move', h.cx);
+  h.click(`focus-move-tab-${destination}`);
+  assert.deepEqual(model.panelTabs(model.findCell(h.state.tree, source)), [null]);
+  assert.deepEqual(model.panelTabs(model.findCell(h.state.tree, destination)), [select(2), select(1)]);
+  assert.equal(h.state.shared.get('focus-view.active-cell'), destination);
+  assert.equal(h.view.movedCell, destination);
+  const single = harness('actions', model.createLayout(1, 1));
+  single.view.setActionMenu('tabs', single.cx);
+  assert.equal(single.view.actionEnabled('Move'), false);
+});
+
 test('split controls use local Lucide icons with directional labels and actions', () => {
   const h = harness('cell', model.createLayout(1, 1), { theme: { foreground: '#ffffff' } });
   h.view.headerHovered = true;
@@ -262,7 +285,7 @@ test('Tabs move actions reorder the active tab, wrap, and retain dialog focus', 
     const h = harness('actions', tree);
     h.view.setActionMenu('tabs', h.cx);
     const move = right => {
-      if (method === 'click') h.click(`focus-action-${right ? 2 : 1}`);
+      if (method === 'click') h.click(`focus-action-${right ? 3 : 1}`);
       else h.view.renderActions().events.on_key_down({ key: right ? '>' : '<', modifiers: { shift: true } }, h.cx);
     };
     move(true);
@@ -290,7 +313,7 @@ test('Tabs submenu opens with T or click; New Tab uses N or click', () => {
     const id = h.state.props.cell;
     if (method === 'click') h.click('focus-action-1');
     else h.view.renderActions().events.on_key_down({ key: 't' }, h.cx);
-    assert.deepEqual(h.view.actionEntries(), ['New Tab', 'Move left', 'Move right', 'Close']);
+    assert.deepEqual(h.view.actionEntries(), ['New Tab', 'Move left', 'Move', 'Move right', 'Close']);
     assert.deepEqual(h.state.closed, []);
     if (method === 'click') h.click('focus-action-0');
     else h.view.renderActions().events.on_key_down({ key: 'n' }, h.cx);

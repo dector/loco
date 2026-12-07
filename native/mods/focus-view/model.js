@@ -347,6 +347,27 @@ export function moveTab(layout, id, delta) {
   }
   return finish(result);
 }
+// Transfer atomically so terminal uniqueness is validated only after removal.
+export function moveTabToCell(layout, id, destinationId) {
+  const result = editable(layout, id);
+  const source = findCell(result, id);
+  const destination = findCell(result, destinationId);
+  if (!destination) throw new Error('Destination cell not found');
+  if (id === destinationId) return finish(result);
+  const tab = panelTabs(source)[activeTab(source)];
+  const sourceProps = cellHeader(source).content.props;
+  if (panelTabs(source).length === 1) setActiveSelection(source, null);
+  else {
+    sourceProps.tabs.splice(activeTab(source), 1);
+    sourceProps.activeTab = Math.max(0, sourceProps.activeTab - 1);
+    setActiveSelection(source, sourceProps.tabs[sourceProps.activeTab]);
+  }
+  const props = cellHeader(destination).content.props;
+  props.tabs = [...panelTabs(destination), tab];
+  props.activeTab = props.tabs.length - 1;
+  setActiveSelection(destination, tab);
+  return finish(result);
+}
 export function removeTab(layout, id) {
   const result = editable(layout, id);
   const cell = findCell(result, id);

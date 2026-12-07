@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { MOD, ROOT, MAX_CELLS, newCell, createLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, assertFocus, normalizeLayout, catalog, panelTabs, activeTab, addTab, switchTab, moveTab, removeTab, usedTerminals } from '../native/mods/focus-view/model.js';
+import { MOD, ROOT, MAX_CELLS, newCell, createLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, assertFocus, normalizeLayout, catalog, panelTabs, activeTab, addTab, switchTab, moveTab, moveTabToCell, removeTab, usedTerminals } from '../native/mods/focus-view/model.js';
 
 const chosen = n => ({ terminal: `machine/t${n}`, tabId: `tab${n}`, tabName: `Work ${n}`, spaceName: 'Project', machine: 'machine' });
 test('moving tabs preserves legacy singles, empty slots, and immutable input', () => {
@@ -21,6 +21,27 @@ test('moving tabs preserves legacy singles, empty slots, and immutable input', (
   assert.equal(selection(cells(blankMoved)[0]), null);
   for (const delta of [NaN, Infinity, 0.1, '1']) assert.throws(() => moveTab(tree, id, delta), /integer/);
   assert.throws(() => moveTab(tree, 'missing', 1), /not found/);
+});
+
+test('transferring a tab appends atomically and leaves a valid source cell', () => {
+  const original = createLayout(2, 1, [chosen(1), chosen(2)]);
+  const [source, destination] = cells(original).map(cell => cell.id);
+  const moved = moveTabToCell(freeze(original), source, destination);
+  assert.deepEqual(panelTabs(findCell(moved, source)), [null]);
+  assert.deepEqual(panelTabs(findCell(moved, destination)), [chosen(2), chosen(1)]);
+  assert.equal(activeTab(findCell(moved, destination)), 1);
+  assert.deepEqual(selection(findCell(moved, destination)), chosen(1));
+  assert.deepEqual(selection(findCell(original, source)), chosen(1));
+  assertFocus(moved);
+  const multi = addTab(original, source, chosen(3));
+  const transferred = moveTabToCell(freeze(multi), source, destination);
+  assert.deepEqual(panelTabs(findCell(transferred, source)), [chosen(1)]);
+  assert.deepEqual(panelTabs(findCell(transferred, destination)), [chosen(2), chosen(3)]);
+  const blank = moveTabToCell(addTab(original, source), source, destination);
+  assert.deepEqual(panelTabs(findCell(blank, destination)), [chosen(2), null]);
+  assert.deepEqual(moveTabToCell(original, source, source), original);
+  assert.throws(() => moveTabToCell(original, source, 'missing'), /not found/);
+  assert.throws(() => moveTabToCell(original, 'missing', destination), /not found/);
 });
 
 const addresses = layout => cells(layout).map(selection).filter(Boolean).map(s => s.terminal);
