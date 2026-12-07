@@ -476,12 +476,21 @@ export function splitCell(layout, id, direction) {
 }
 // Detach without validating the intermediate tree: relocation and merging must
 // finish their atomic edits before terminal uniqueness/count validation.
-function detachCell(layout, id) {
+function detachCell(layout, id, destination) {
   function prune(node) {
     if (node.id === id) return null;
     if (isCell(node)) return node;
     const previousLength = node.children.length;
-    node.children = node.children.map(prune).filter(Boolean);
+    const children = node.children.map(prune);
+    // Destination indexes describe the original child boundaries. A removed
+    // branch before that boundary shifts it; a collapsed survivor does not.
+    if (node.id === destination?.groupId) {
+      destination.index = children.slice(0, destination.index).filter(Boolean).length;
+    }
+    node.children = children.filter(Boolean);
+    // Protect even a temporarily empty destination (e.g. the last leaf's
+    // parent), and never replace the stable board during an atomic move.
+    if (node.id === destination?.groupId) return node;
     if (!node.children.length) return null;
     // Collapse only a subdivision that just lost a sibling, not unrelated
     // pre-existing one-child containers whose axis may carry distinct sizing.
@@ -489,6 +498,58 @@ function detachCell(layout, id) {
     return node;
   }
   layout.children[1] = prune(layout.children[1]);
+}
+// Search only the authored board tree, never cell internals or the toolbar.
+function boardLocation(layout, id) {
+  function walk(node, parent) {
+    if (node.id === id) return { node, parent };
+    if (!isCell(node)) for (const child of node.children || []) {
+      const found = walk(child, node);
+      if (found) return found;
+    }
+  }
+  return walk(layout.children[1], null);
+}
+// Insert into an existing split without manufacturing a wrapper. Protect the
+// destination while pruning, including when it is an ancestor of the source.
+export function moveCellToGroup(layout, cellId, groupId, index) {
+  const result = editable(layout);
+  const source = findCell(result, cellId);
+  if (!source) throw new Error(`Focus cell not found: ${cellId}`);
+  const destination = boardLocation(result, groupId)?.node;
+  if (!destination || isCell(destination) || !['row', 'column'].includes(destination.type)) {
+    throw new Error(`Focus group not found: ${groupId}`);
+  }
+  if (!Number.isInteger(index) || index < 0 || index > destination.children.length) {
+    throw new Error('Group index must be an integer within child boundaries');
+  }
+  const sameGroup = destination.children.includes(source);
+  const boundary = { groupId, index };
+  detachCell(result, cellId, boundary);
+  if (!sameGroup) neutralSize(source);
+  destination.children.splice(boundary.index, 0, source);
+  return finish(result);
+}
+// Promotion uses the old parent's trailing boundary even if pruning collapses
+// that parent to its survivor or removes it entirely.
+export function promoteCell(layout, cellId) {
+  const result = editable(layout);
+  if (!findCell(result, cellId)) throw new Error(`Focus cell not found: ${cellId}`);
+  const parent = boardLocation(result, cellId).parent;
+  if (parent.id === 'fv-board') return finish(result);
+  const grandparent = boardLocation(result, parent.id).parent;
+  return moveCellToGroup(result, cellId, grandparent.id, grandparent.children.indexOf(parent) + 1);
+}
+export function reorderCell(layout, cellId, delta) {
+  if (delta !== -1 && delta !== 1) throw new Error('Cell reorder delta must be -1 or 1');
+  const result = editable(layout);
+  const source = findCell(result, cellId);
+  if (!source) throw new Error(`Focus cell not found: ${cellId}`);
+  const parent = boardLocation(result, cellId).parent;
+  const index = parent.children.indexOf(source);
+  const next = index + delta;
+  if (next < 0 || next >= parent.children.length) return finish(result);
+  return moveCellToGroup(result, cellId, parent.id, delta === 1 ? index + 2 : next);
 }
 export function removeCell(layout, id) {
   const result = editable(layout, id);

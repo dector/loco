@@ -168,6 +168,39 @@ function overviewMouse(h, cell, event) {
   tile.events[event]({}, h.cx);
 }
 
+function overviewGroupMouse(h, id, event = 'on_mouse_up') {
+  const target = byId(h.view.render(), id);
+  assert.ok(target, `Expected group destination ${id}`);
+  assert.equal(typeof target.events[event], 'function');
+  target.events[event]({}, h.cx);
+}
+
+function overviewNestedGroups() {
+  let tree = model.createLayout(2, 1, [select(1), select(2)]);
+  const [tile1, tile2] = model.cells(tree).map(cell => cell.id);
+  tree = model.splitCell(tree, tile2, 'down');
+  const tile3 = model.cells(tree)[2].id;
+  tree = model.assignCell(tree, tile3, select(3));
+  tree = model.addTab(tree, tile2, select(4));
+  tree = model.addTab(tree, tile3, null);
+  const a = tree.children[1].children[0].id;
+  const b = tree.children[1].children[0].children[1].id;
+  return { tree, tile1, tile2, tile3, a, b };
+}
+
+function overviewNode(tree, id) {
+  if (tree.id === id) return tree;
+  return tree.children?.map(child => overviewNode(child, id)).find(Boolean);
+}
+
+function assertOverviewTilesPreserved(before, after) {
+  assert.equal(model.cells(after).length, model.cells(before).length);
+  for (const cell of model.cells(before)) {
+    assert.deepEqual(model.panelTabs(model.findCell(after, cell.id)), model.panelTabs(cell), `Tabs preserved for ${cell.id}`);
+  }
+  model.assertFocus(after);
+}
+
 test('Overview opens a separate 1100x760 window from the root click or O shortcut', () => {
   for (const method of ['click', 'key']) {
     const tree = model.createLayout(2, 1, [select(1), select(2)]);
@@ -213,6 +246,61 @@ test('layout Overview renders nested groups and named, folded, active and empty 
   assert.match(textContent(tile), /● Project \/ Tab 3 · t3/);
   assert.match(tile.styles.tooltip, /Board.*Tile 1/);
   assert.equal(h.state.tree, tree, 'rendering does not rewrite the saved board');
+});
+
+test('Overview clicking the selected tile deselects it persistently and another click only selects', () => {
+  const tree = model.createLayout(2, 1, [select(1), select(2)]);
+  const [first, second] = model.cells(tree).map(cell => cell.id);
+  const h = harness('layout-overview', tree);
+  const clickTile = id => {
+    overviewMouse(h, id, 'on_mouse_down');
+    overviewMouse(h, id, 'on_mouse_up');
+  };
+  clickTile(first);
+  assert.equal(h.view.overviewSelected, null);
+  assert.match(textContent(h.view.render()), /No tile selected/);
+  assert.equal(h.view.overviewSelected, null, 'render must not reselect the first tile');
+  for (const id of ['focus-overview-destination', 'focus-overview-promote', 'focus-overview-earlier', 'focus-overview-later', 'focus-overview-nudge-right']) {
+    assert.equal(byId(h.view.render(), id).events.on_click, undefined, `${id} must be disabled`);
+  }
+  h.view.render().events.on_key_down({ key: 'right' }, h.cx);
+  clickTile(second);
+  assert.equal(h.view.overviewSelected, second);
+  clickTile(first);
+  assert.equal(h.view.overviewSelected, first);
+  assert.deepEqual(h.state.tree, tree);
+  assert.equal(h.view.overviewUndo.length, 0);
+  assert.equal(h.state.calls.length, 0);
+});
+
+test('Overview deselecting cancels destination mode so the next click does not swap', () => {
+  const tree = model.createLayout(2, 1, [select(1), select(2)]);
+  const [first, second] = model.cells(tree).map(cell => cell.id);
+  const h = harness('layout-overview', tree);
+  h.click('focus-overview-destination');
+  overviewMouse(h, first, 'on_mouse_down');
+  overviewMouse(h, first, 'on_mouse_up');
+  assert.equal(h.view.overviewSelected, null);
+  assert.equal(h.view.overviewArmed, false);
+  assert.equal(h.view.overviewDrag, null);
+  overviewMouse(h, second, 'on_mouse_down');
+  overviewMouse(h, second, 'on_mouse_up');
+  assert.equal(h.view.overviewSelected, second);
+  assert.deepEqual(h.state.tree, tree);
+  assert.equal(h.view.overviewUndo.length, 0);
+});
+
+test('Overview can drag an unselected tile without relying on selection mode', () => {
+  const tree = model.createLayout(2, 1, [select(1), select(2)]);
+  const [first, second] = model.cells(tree).map(cell => cell.id);
+  const h = harness('layout-overview', tree);
+  overviewMouse(h, first, 'on_mouse_down');
+  overviewMouse(h, first, 'on_mouse_up');
+  assert.equal(h.view.overviewSelected, null);
+  overviewMouse(h, second, 'on_mouse_down');
+  overviewMouse(h, first, 'on_mouse_up');
+  assert.deepEqual(h.state.tree, model.swapCells(tree, second, first));
+  assert.equal(h.view.overviewSelected, second);
 });
 
 test('Overview mouse down on a source and mouse up on a target swaps whole tiles', () => {
@@ -275,6 +363,152 @@ test('Overview click destination merge preserves every tab and removes only the 
   h.click('focus-overview-undo');
   assert.deepEqual(h.state.tree, tree);
   assert.equal(h.view.overviewSelected, source);
+});
+
+test('Overview group headers move a nested tile into its existing parent in every tile mode', () => {
+  for (const mode of ['swap', 'left', 'right', 'up', 'down', 'merge']) {
+    for (const method of ['drag', 'destination']) {
+      const { tree, tile1, tile2, tile3, a } = overviewNestedGroups();
+      const h = harness('layout-overview', tree);
+      h.click(`focus-overview-mode-${mode}`);
+      overviewMouse(h, tile2, 'on_mouse_down');
+      if (method === 'destination') {
+        overviewMouse(h, tile2, 'on_mouse_up');
+        h.click('focus-overview-destination');
+        overviewGroupMouse(h, `focus-overview-enter-${a}`, 'on_mouse_down');
+        assert.equal(h.view.overviewSelected, tile2, 'group click preserves the armed source');
+      }
+      overviewGroupMouse(h, `focus-overview-enter-${a}`);
+      assert.equal(h.view.error, '');
+      assert.deepEqual(overviewNode(h.state.tree, a).children.map(child => child.id), [tile1, tile3, tile2]);
+      assertOverviewTilesPreserved(tree, h.state.tree);
+      assert.equal(h.view.overviewSelected, tile2);
+      assert.equal(h.state.shared.get('focus-view.active-cell'), tile2);
+      assert.equal(h.view.overviewDrag, null);
+      assert.equal(h.view.overviewArmed, false);
+      assert.equal(h.view.overviewUndo.length, 1);
+      h.click('focus-overview-undo');
+      assert.deepEqual(h.state.tree, tree);
+    }
+  }
+});
+
+test('Overview slots insert at original group child boundaries for drag and chosen destinations', () => {
+  for (const index of [0, 1, 2]) {
+    for (const method of ['drag', 'destination']) {
+      const { tree, tile1, tile2, tile3, a } = overviewNestedGroups();
+      const h = harness('layout-overview', tree);
+      h.click('focus-overview-mode-merge');
+      overviewMouse(h, tile2, 'on_mouse_down');
+      if (method === 'destination') {
+        overviewMouse(h, tile2, 'on_mouse_up');
+        h.click('focus-overview-destination');
+        overviewGroupMouse(h, `focus-overview-slot-${a}-${index}`, 'on_mouse_down');
+      }
+      overviewGroupMouse(h, `focus-overview-slot-${a}-${index}`);
+      const expected = index === 0 ? [tile2, tile1, tile3] : index === 1 ? [tile1, tile2, tile3] : [tile1, tile3, tile2];
+      assert.deepEqual(overviewNode(h.state.tree, a).children.map(child => child.id), expected);
+      assertOverviewTilesPreserved(tree, h.state.tree);
+      h.click('focus-overview-undo');
+      assert.deepEqual(h.state.tree, tree);
+    }
+  }
+});
+
+test('Overview moves into an unrelated existing group without creating a split wrapper', () => {
+  let { tree, tile1, tile2, tile3, a, b } = overviewNestedGroups();
+  tree = model.splitCell(tree, tile1, 'down');
+  const group = overviewNode(tree, a).children[0];
+  const originalChildren = group.children.map(child => child.id);
+  const h = harness('layout-overview', tree);
+  h.click('focus-overview-mode-left');
+  overviewMouse(h, tile2, 'on_mouse_down');
+  overviewGroupMouse(h, `focus-overview-enter-${group.id}`);
+  assert.deepEqual(overviewNode(h.state.tree, a).children.map(child => child.id), [group.id, tile3]);
+  assert.deepEqual(overviewNode(h.state.tree, group.id).children.map(child => child.id), [...originalChildren, tile2]);
+  assert.equal(overviewNode(h.state.tree, b), undefined, 'only the old singleton group collapses');
+  assertOverviewTilesPreserved(tree, h.state.tree);
+  h.click('focus-overview-undo');
+  assert.deepEqual(h.state.tree, tree);
+});
+
+test('Overview promotion updates the Inside breadcrumb and undo restores nesting', () => {
+  const { tree, tile1, tile2, tile3, a } = overviewNestedGroups();
+  const h = harness('layout-overview', tree);
+  overviewMouse(h, tile2, 'on_mouse_down');
+  overviewMouse(h, tile2, 'on_mouse_up');
+  assert.match(textContent(h.view.render()), /Inside: Board \/ Group 1 \/ Group 2/);
+  h.click('focus-overview-promote');
+  assert.deepEqual(overviewNode(h.state.tree, a).children.map(child => child.id), [tile1, tile3, tile2]);
+  assert.match(textContent(h.view.render()), /Inside: Board \/ Group 1\n/);
+  assertOverviewTilesPreserved(tree, h.state.tree);
+  h.click('focus-overview-undo');
+  assert.deepEqual(h.state.tree, tree);
+  assert.match(textContent(h.view.render()), /Inside: Board \/ Group 1 \/ Group 2/);
+  const root = harness('layout-overview', model.createLayout(1, 1));
+  root.click('focus-overview-promote');
+  assert.match(textContent(root.view.render()), /Inside: Board\n/);
+  assert.equal(byId(root.view.render(), 'focus-overview-promote').events.on_click, undefined);
+});
+
+test('Overview earlier and later reorder only immediate siblings and disable boundary controls', () => {
+  const { tree, tile1, tile2, tile3, a, b } = overviewNestedGroups();
+  for (const [selected, direction, disabled, expected] of [
+    [tile2, 'later', 'earlier', [tile3, tile2]],
+    [tile3, 'earlier', 'later', [tile3, tile2]],
+  ]) {
+    const h = harness('layout-overview', tree);
+    overviewMouse(h, selected, 'on_mouse_down');
+    overviewMouse(h, selected, 'on_mouse_up');
+    assert.equal(byId(h.view.render(), `focus-overview-${disabled}`).events.on_click, undefined);
+    h.click(`focus-overview-${direction}`);
+    assert.deepEqual(overviewNode(h.state.tree, b).children.map(child => child.id), expected);
+    assert.deepEqual(overviewNode(h.state.tree, a).children.map(child => child.id), [tile1, b]);
+    assert.equal(byId(h.view.render(), `focus-overview-${direction}`).events.on_click, undefined);
+    assertOverviewTilesPreserved(tree, h.state.tree);
+    h.click('focus-overview-undo');
+    assert.deepEqual(h.state.tree, tree);
+    assert.equal(h.view.overviewSelected, selected);
+  }
+});
+
+test('Overview group clicks without a dragged or armed source do not edit the layout', () => {
+  const { tree, a, b } = overviewNestedGroups();
+  const h = harness('layout-overview', tree);
+  for (const group of [tree.children[1].id, a, b]) {
+    const node = overviewNode(tree, group);
+    for (const id of [`focus-overview-enter-${group}`, ...node.children.map((_, index) => `focus-overview-slot-${group}-${index}`), `focus-overview-slot-${group}-${node.children.length}`]) {
+      overviewGroupMouse(h, id, 'on_mouse_down');
+      overviewGroupMouse(h, id);
+    }
+  }
+  assert.deepEqual(h.state.tree, tree);
+  assert.deepEqual(h.state.calls, []);
+  assert.equal(h.view.overviewUndo.length, 0);
+});
+
+test('Overview group movement, promotion and sibling ordering record queued results for safe undo', () => {
+  for (const operation of ['group', 'slot', 'promote', 'later']) {
+    const { tree, tile2, a } = overviewNestedGroups();
+    const h = harness('layout-overview', tree, { queueLayoutSets: true });
+    overviewMouse(h, tile2, 'on_mouse_down');
+    if (operation === 'group' || operation === 'slot') {
+      overviewGroupMouse(h, operation === 'group' ? `focus-overview-enter-${a}` : `focus-overview-slot-${a}-0`);
+    } else {
+      overviewMouse(h, tile2, 'on_mouse_up');
+      h.click(`focus-overview-${operation}`);
+    }
+    assert.deepEqual(h.state.tree, tree, 'host snapshot remains old while queued');
+    assert.notDeepEqual(h.state.pendingLayout, tree);
+    assertOverviewTilesPreserved(tree, h.state.pendingLayout);
+    assert.equal(h.view.overviewUndo.length, 1);
+    assert.equal(h.view.overviewUndo[0].after, JSON.stringify(h.state.pendingLayout));
+    h.state.tree = h.state.pendingLayout;
+    h.click('focus-overview-undo');
+    assert.equal(h.view.error, '');
+    assert.deepEqual(h.state.pendingLayout, tree);
+    assert.equal(h.view.overviewUndo.length, 0);
+  }
 });
 
 test('Overview directional controls and arrow keys move tiles and Ctrl+Z restores them', () => {

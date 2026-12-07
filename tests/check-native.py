@@ -15,7 +15,7 @@ root = Path(__file__).resolve().parent.parent
 binary = os.environ.get("HERDR_APP_BIN") or shutil.which("herdr-app")
 if not binary:
     raise SystemExit("Set HERDR_APP_BIN or put herdr-app on PATH.")
-roles = ["launch", "toolbar", "toolbar-panel", "cell", "empty", "picker", "picker-empty", "actions", "actions-tabs", "actions-cell", "actions-move", "actions-close", "layout-overview", "grid", "cell-menu", "rename", "cell-hover", "cell-folded", "cell-folded-column", "zoom-footer", "status-working", "status-blocked", "status-done", "status-idle"]
+roles = ["launch", "toolbar", "toolbar-panel", "cell", "empty", "picker", "picker-empty", "actions", "actions-tabs", "actions-cell", "actions-move", "actions-close", "layout-overview", "layout-overview-nested", "layout-overview-unselected", "grid", "cell-menu", "rename", "cell-hover", "cell-folded", "cell-folded-column", "zoom-footer", "status-working", "status-blocked", "status-done", "status-idle"]
 with tempfile.TemporaryDirectory(prefix="herdr-focus-roles-") as temporary:
     for role in roles:
         folder = Path(temporary) / role
@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory(prefix="herdr-focus-roles-") as temporary:
         for name in ("main.js", "model.js", "fold-label.js", "mod.json"):
             shutil.copyfile(root / "native/mods/focus-view" / name, folder / ("view.js" if name == "main.js" else name))
         shutil.copytree(root / "native/mods/focus-view/fonts", folder / "fonts")
-        options = {"role": "picker" if role == "picker-empty" else "cell" if role.startswith("cell-folded") or role == "cell-hover" or role.startswith("status-") else "actions" if role.startswith("actions-") else role}
+        options = {"role": "picker" if role == "picker-empty" else "cell" if role.startswith("cell-folded") or role == "cell-hover" or role.startswith("status-") else "actions" if role.startswith("actions-") else "layout-overview" if role.startswith("layout-overview") else role}
         fixture = '''
 import FocusView from "./view.js";
 import { createLayout, cells, selection, addTab, splitCell, toggleFoldCell } from "./model.js";
@@ -52,7 +52,7 @@ export default class CheckedFocusView extends FocusView {
             {"space": {"name": "Other project", "machine": None}, "tab": {"name": "Mod only"}, "choice": None},
             {"space": {"name": "Offline", "machine": "server"}, "tab": {"name": "Stopped"}, "choice": {"terminal": "server/t8", "title": "Offline terminal", "unavailable": True}},
         ]
-        setup = {"actions-tabs": 'this.setActionMenu("tabs", cx);', "actions-cell": 'this.setActionMenu("cell", cx);', "actions-move": 'this.setActionMenu("cell", cx); this.chooseAction("Move", cx);', "actions-close": 'this.setActionMenu("tabs", cx); this.chooseAction("Close", cx);'}.get(role, "")
+        setup = {"layout-overview-unselected": 'this.overviewSelected = null;', "layout-overview-nested": 'this.fixture = splitCell(this.fixture, cells(this.fixture)[0].id, "down");', "actions-tabs": 'this.setActionMenu("tabs", cx);', "actions-cell": 'this.setActionMenu("cell", cx);', "actions-move": 'this.setActionMenu("cell", cx); this.chooseAction("Move", cx);', "actions-close": 'this.setActionMenu("tabs", cx); this.chooseAction("Close", cx);'}.get(role, "")
         fixture = fixture.replace("ACTION_SETUP", setup)
         folded = role.startswith("cell-folded")
         fold_setup = 'this.fixture = splitCell(this.fixture, cells(this.fixture)[0].id, "down");' if role == "cell-folded-column" else ''

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { MOD, ROOT, MAX_CELLS, newCell, createLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, assertFocus, normalizeLayout, catalog, panelTabs, activeTab, addTab, switchTab, moveTab, moveTabToCell, removeTab, usedTerminals, swapCells, relocateCell, mergeCells, toggleFoldCell, isFolded, foldAxis } from '../native/mods/focus-view/model.js';
+import { MOD, ROOT, MAX_CELLS, newCell, createLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, assertFocus, normalizeLayout, catalog, panelTabs, activeTab, addTab, switchTab, moveTab, moveTabToCell, removeTab, usedTerminals, swapCells, relocateCell, mergeCells, moveCellToGroup, promoteCell, reorderCell, toggleFoldCell, isFolded, foldAxis } from '../native/mods/focus-view/model.js';
 
 const chosen = n => ({ terminal: `machine/t${n}`, tabId: `tab${n}`, tabName: `Work ${n}`, spaceName: 'Project', machine: 'machine' });
 test('moving tabs preserves legacy singles, empty slots, and immutable input', () => {
@@ -754,6 +754,191 @@ test('overview edits reject invalid inputs and safely no-op on self, including t
     const props = cells(duplicate)[0].children[1].content.props;
     props.tabs = [chosen(1), chosen(1)]; props.activeTab = 0;
     for (const operation of [swapCells, mergeCells]) assert.throws(() => operation(duplicate, id, id), /duplicate terminal/);
+  }
+});
+
+test('existing-group insertion prunes unrelated source splits and retains destination slots and payloads', () => {
+  let layout = createLayout(2, 2, [1, 2, 3, 4].map(chosen));
+  const [sourceId, survivorId] = cells(layout).map(cell => cell.id);
+  layout = renameCell(addTab(layout, sourceId, chosen(5)), sourceId, 'Moved');
+  const [vacated, destination] = layout.children[1].children;
+  Object.assign(vacated, { size: { px: 350 }, min: 70, max: 500 });
+  Object.assign(findCell(layout, sourceId), { size: { px: 90 }, min: 30, max: 120 });
+  destination.children.forEach((cell, i) => Object.assign(cell, { size: { weight: i + 2 }, min: i + 10 }));
+  const payload = structuredClone(findCell(layout, sourceId).children);
+  const snapshot = structuredClone(layout);
+  const result = moveCellToGroup(freeze(layout), sourceId, destination.id, 1);
+  const target = nodes(result).find(node => node.id === destination.id);
+  assert.deepEqual(target.children.map(node => node.id), [destination.children[0].id, sourceId, destination.children[1].id]);
+  assert.deepEqual(target.children[0], destination.children[0]);
+  assert.deepEqual(target.children[2], destination.children[1]);
+  assert.equal(nodes(result).some(node => node.id === vacated.id), false);
+  assert.deepEqual(findCell(result, survivorId).size, { px: 350 });
+  assert.equal(findCell(result, survivorId).min, 70);
+  assert.equal(findCell(result, survivorId).max, 500);
+  assert.deepEqual(findCell(result, sourceId).size, { weight: 1 });
+  assert.equal(findCell(result, sourceId).min, undefined);
+  assert.equal(findCell(result, sourceId).max, undefined);
+  assert.deepEqual(findCell(result, sourceId).children, payload);
+  assert.deepEqual(usedTerminals(result), usedTerminals(layout));
+  assert.deepEqual(layout, snapshot);
+  assert.ok(nodes(result).every(node => nodes(layout).some(old => old.id === node.id)));
+  safety(result);
+});
+
+test('ancestor destinations survive source removal and original boundaries track collapsed or emptied branches', () => {
+  for (const index of [0, 1, 2]) {
+    let layout = createLayout(2, 1, [chosen(1), chosen(2)]);
+    const [first, source] = cells(layout).map(cell => cell.id);
+    layout = splitCell(layout, source, 'down');
+    const destination = layout.children[1].children[0];
+    const branch = destination.children[1];
+    const survivor = branch.children[1].id;
+    Object.assign(branch, { size: { weight: 7 }, min: 40 });
+    const result = moveCellToGroup(freeze(layout), source, destination.id, index);
+    const target = nodes(result).find(node => node.id === destination.id);
+    const expected = [first, survivor];
+    expected.splice(index, 0, source);
+    assert.deepEqual(target.children.map(node => node.id), expected);
+    assert.equal(nodes(result).some(node => node.id === branch.id), false);
+    assert.deepEqual(findCell(result, survivor).size, { weight: 7 });
+    assert.equal(findCell(result, survivor).min, 40);
+    assert.deepEqual(usedTerminals(result), usedTerminals(layout));
+    safety(result);
+  }
+  // Removing the sole child of the first row deletes that branch before the
+  // destination's original trailing boundary.
+  const layout = createLayout(1, 2, [chosen(1), chosen(2)]);
+  const [source, other] = cells(layout);
+  const result = moveCellToGroup(freeze(layout), source.id, 'fv-board', 2);
+  assert.deepEqual(result.children[1].children.map(node => node.id), [layout.children[1].children[1].id, source.id]);
+  assert.deepEqual(addresses(result), [selection(other).terminal, selection(source).terminal]);
+  safety(result);
+});
+
+test('promotion inserts after the old parent, collapses it, and stops at the board', () => {
+  let layout = createLayout(2, 1, [chosen(1), chosen(2)]);
+  const [one, two] = cells(layout).map(cell => cell.id);
+  layout = splitCell(layout, two, 'down');
+  const parent = nodes(layout).find(node => node.children?.some(child => child.id === two));
+  const three = parent.children[1].id;
+  const outer = layout.children[1].children[0];
+  const result = promoteCell(freeze(layout), two);
+  assert.deepEqual(nodes(result).find(node => node.id === outer.id).children.map(node => node.id), [one, three, two]);
+  assert.equal(nodes(result).some(node => node.id === parent.id), false);
+  const promotedAgain = promoteCell(freeze(result), two);
+  assert.deepEqual(promotedAgain.children[1].children.map(node => node.id), [outer.id, two]);
+  assert.deepEqual(promoteCell(freeze(promotedAgain), two), promotedAgain);
+  assert.deepEqual(usedTerminals(promotedAgain), usedTerminals(layout));
+  safety(promotedAgain);
+});
+
+test('existing single-child destinations are protected even when their ancestor collapses', () => {
+  const layout = createLayout(2, 1, [chosen(1), chosen(2)]);
+  const [source, target] = cells(layout);
+  const ancestor = layout.children[1].children[0];
+  const destination = { id: 'existing-destination', type: 'column', resizable: true, children: [target] };
+  ancestor.children[1] = destination;
+  Object.assign(ancestor, { size: { px: 450 }, min: 50 });
+  target.size = { weight: 4 };
+  const result = moveCellToGroup(freeze(layout), source.id, destination.id, 1);
+  assert.equal(result.children[1].children[0].id, destination.id);
+  assert.deepEqual(result.children[1].children[0].size, { px: 450 });
+  assert.deepEqual(result.children[1].children[0].children.map(node => node.id), [target.id, source.id]);
+  assert.deepEqual(findCell(result, target.id).size, { weight: 4 });
+  safety(result);
+});
+
+test('same-group boundaries and sibling reordering retain sizing without collapsing the group', () => {
+  const layout = createLayout(3, 1, [1, 2, 3].map(chosen));
+  const parent = layout.children[1].children[0];
+  parent.children.forEach((cell, i) => Object.assign(cell, { size: { weight: i + 2 }, min: i + 10, max: i + 100 }));
+  const [a, b, c] = cells(layout).map(cell => cell.id);
+  freeze(layout);
+  for (const [index, order] of [[0, [a, b, c]], [1, [a, b, c]], [2, [b, a, c]], [3, [b, c, a]]]) {
+    const result = moveCellToGroup(layout, a, parent.id, index);
+    assert.deepEqual(cells(result).map(cell => cell.id), order);
+    for (const cell of cells(result)) assert.deepEqual(cell, findCell(layout, cell.id));
+    assert.equal(result.children[1].children[0].id, parent.id);
+    safety(result);
+  }
+  assert.deepEqual(reorderCell(layout, a, -1), layout);
+  assert.deepEqual(reorderCell(layout, c, 1), layout);
+  assert.deepEqual(cells(reorderCell(layout, b, -1)).map(cell => cell.id), [b, a, c]);
+  const forward = reorderCell(layout, a, 1);
+  assert.deepEqual(cells(forward).map(cell => cell.id), [b, a, c]);
+  assert.deepEqual(reorderCell(freeze(forward), a, -1), layout);
+});
+
+test('existing-group edits preserve folded tabs, body visibility, and all sixteen cells', () => {
+  let layout = createLayout(4, 4, Array.from({ length: 16 }, (_, i) => chosen(i)));
+  const source = cells(layout)[0].id;
+  layout = renameCell(addTab(layout, source, chosen(16)), source, 'Folded');
+  findCell(layout, source).children[0].hidden = false;
+  Object.assign(findCell(layout, source), { size: { px: 400 }, min: 100, max: 600 });
+  layout = toggleFoldCell(layout, source);
+  const reordered = reorderCell(freeze(layout), source, 1);
+  const restored = findCell(toggleFoldCell(reordered, source), source);
+  assert.deepEqual(restored.size, { px: 400 });
+  assert.equal(restored.min, 100);
+  assert.equal(restored.max, 600);
+  for (const result of [promoteCell(layout, source), moveCellToGroup(layout, source, 'fv-board', 4)]) {
+    const cell = findCell(result, source);
+    assert.equal(cells(result).length, MAX_CELLS);
+    assert.equal(isFolded(cell), true);
+    assert.equal(foldAxis(cell), 'column');
+    assert.equal(cell.children[0].hidden, true);
+    assert.deepEqual(cell.size, { px: 26 });
+    assert.equal(cell.children[1].content.props.name, 'Folded');
+    assert.deepEqual(panelTabs(cell), [chosen(0), chosen(16)]);
+    assert.equal(activeTab(cell), 1);
+    const unfolded = findCell(toggleFoldCell(result, source), source);
+    assert.deepEqual(unfolded.size, { weight: 1 });
+    assert.equal(unfolded.min, undefined);
+    assert.equal(unfolded.max, undefined);
+    assert.equal(unfolded.children[0].hidden, false);
+    assert.deepEqual(usedTerminals(result), usedTerminals(layout));
+    assertFocus(result);
+  }
+});
+
+test('last-leaf group moves preserve the board and destination without losing the terminal', () => {
+  const layout = freeze(createLayout(1, 1, [chosen(1)]));
+  const id = cells(layout)[0].id;
+  const parent = layout.children[1].children[0];
+  for (const index of [0, 1]) assert.deepEqual(moveCellToGroup(layout, id, parent.id, index), layout);
+  for (const operation of [tree => promoteCell(tree, id), tree => moveCellToGroup(tree, id, 'fv-board', 1)]) {
+    const result = operation(layout);
+    assert.equal(result.children[1].id, 'fv-board');
+    assert.deepEqual(result.children[1].children.map(node => node.id), [id]);
+    assert.deepEqual(addresses(result), addresses(layout));
+    assert.deepEqual(promoteCell(freeze(result), id), result);
+    safety(result);
+  }
+});
+
+test('existing-group edits reject invalid IDs, targets, boundaries and reorder deltas immutably', () => {
+  const layout = freeze(createLayout(2, 1, [chosen(1), chosen(2)]));
+  const id = cells(layout)[0].id;
+  const parent = layout.children[1].children[0];
+  for (const missing of ['missing', undefined, null, ROOT, parent.id]) {
+    assert.throws(() => moveCellToGroup(layout, missing, parent.id, 0), /not found/);
+    assert.throws(() => promoteCell(layout, missing), /not found/);
+    assert.throws(() => reorderCell(layout, missing, 1), /not found/);
+  }
+  for (const target of ['missing', undefined, null, ROOT, 'fv-toolbar', id, cells(layout)[0].children[0].id]) {
+    assert.throws(() => moveCellToGroup(layout, id, target, 0), /group not found/);
+  }
+  for (const index of [-1, 3, 0.1, NaN, Infinity, '1', null, undefined]) {
+    assert.throws(() => moveCellToGroup(layout, id, parent.id, index), /index.*integer/);
+  }
+  for (const delta of [0, -2, 2, 0.1, NaN, Infinity, '1', null, undefined]) {
+    assert.throws(() => reorderCell(layout, id, delta), /delta/);
+  }
+  const invalid = structuredClone(layout);
+  invalid.id = 'other';
+  for (const operation of [tree => promoteCell(tree, id), tree => reorderCell(tree, id, 1), tree => moveCellToGroup(tree, id, parent.id, 0)]) {
+    assert.throws(() => operation(invalid), /Invalid focus layout/);
   }
 });
 
