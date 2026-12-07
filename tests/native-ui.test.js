@@ -70,37 +70,6 @@ function harness(role, tree = model.createLayout(), overrides = {}) {
   return { state, view, cx, input, click };
 }
 
-test('Tabs Rename saves locally, cancels to Tabs, resets blanks, and names empty tabs', () => {
-  for (const selected of [null, select(1)]) {
-    const h = harness('actions', model.createLayout(1, 1, [selected]));
-    const id = h.state.props.cell;
-    h.view.setActionMenu('tabs', h.cx);
-    h.view.renderActions().events.on_key_down({ key: 'r' }, h.cx);
-    assert.equal(h.input.text, '');
-    h.input.text = '  Local tab  ';
-    h.input.handlers.submit({}, h.cx);
-    assert.equal(model.tabName(model.findCell(h.state.tree, id)), 'Local tab');
-    assert.deepEqual(model.selection(model.findCell(h.state.tree, id)), selected);
-    assert.equal(h.view.actionMenu, 'tabs');
-    assert.equal(byId(h.view.renderCell(), 'focus-cell-title')._node.children[0], 'Local tab');
-    const namedCell = model.renameCell(h.state.tree, id, 'Whole cell');
-    h.state.tree = namedCell;
-    assert.equal(byId(h.view.renderCell(), 'focus-cell-title')._node.children[0], 'Whole cell');
-    h.state.tree = model.renameCell(namedCell, id, '');
-    assert.equal(byId(h.view.renderActions(), 'focus-tab-map-0').styles.tooltip, 'Tab 1 (current) · Local tab');
-    h.view.chooseAction('Rename', h.cx);
-    assert.equal(h.input.text, 'Local tab');
-    h.input.text = 'Canceled';
-    h.view.renderActions().events.on_key_down({ key: 'escape' }, h.cx);
-    assert.equal(model.tabName(model.findCell(h.state.tree, id)), 'Local tab');
-    h.click('focus-action-1');
-    h.input.text = '  ';
-    h.click('focus-tab-rename-save');
-    assert.equal(model.tabName(model.findCell(h.state.tree, id)), null);
-    assert.deepEqual(h.state.closed, []);
-  }
-});
-
 test('tab Move picks another cell, cancels safely, and appends the active tab', () => {
   const tree = model.createLayout(2, 1, [select(1), select(2)]);
   const [source, destination] = model.cells(tree).map(cell => cell.id);
@@ -316,7 +285,7 @@ test('Tabs move actions reorder the active tab, wrap, and retain dialog focus', 
     const h = harness('actions', tree);
     h.view.setActionMenu('tabs', h.cx);
     const move = right => {
-      if (method === 'click') h.click(`focus-action-${right ? 4 : 2}`);
+      if (method === 'click') h.click(`focus-action-${right ? 3 : 1}`);
       else h.view.renderActions().events.on_key_down({ key: right ? '>' : '<', modifiers: { shift: true } }, h.cx);
     };
     move(true);
@@ -344,7 +313,7 @@ test('Tabs submenu opens with T or click; New Tab uses N or click', () => {
     const id = h.state.props.cell;
     if (method === 'click') h.click('focus-action-1');
     else h.view.renderActions().events.on_key_down({ key: 't' }, h.cx);
-    assert.deepEqual(h.view.actionEntries(), ['New Tab', 'Rename', 'Move left', 'Move', 'Move right', 'Close']);
+    assert.deepEqual(h.view.actionEntries(), ['New Tab', 'Move left', 'Move', 'Move right', 'Close']);
     assert.deepEqual(h.state.closed, []);
     if (method === 'click') h.click('focus-action-0');
     else h.view.renderActions().events.on_key_down({ key: 'n' }, h.cx);
@@ -1436,12 +1405,33 @@ test('Cell Replace opens the existing picker with a pinned target, by shortcut o
     const id = h.state.props.cell;
     h.state.focused = { terminal: 't2' };
     const key = value => h.view.renderActions().events.on_key_down({ key: value }, h.cx);
-    if (method === 'key') { key('c'); key('r'); }
+    if (method === 'key') { key('c'); key('p'); }
     else { h.click('focus-action-2'); h.click('focus-action-0'); }
     assert.deepEqual(h.state.closed, ['dialog']);
     assert.equal(h.state.overlays.at(-1).props.role, 'picker');
     assert.equal(h.state.overlays.at(-1).props.cell, id);
     assert.equal(model.selection(model.findCell(h.state.tree, id)).terminal, 't1');
+  }
+});
+
+test('Cell Rename opens the existing cell rename dialog with R or click', () => {
+  for (const method of ['key', 'click']) {
+    const h = harness('actions', model.createLayout(2, 1, [select(1), select(2)]));
+    const id = h.state.props.cell;
+    h.view.setActionMenu('tabs', h.cx);
+    assert.equal(h.view.actionEntries().includes('Rename'), false);
+    h.view.setActionMenu('cell', h.cx);
+    assert.deepEqual(h.view.actionEntries(), ['Replace', 'Rename', 'Move']);
+    if (method === 'key') h.view.renderActions().events.on_key_down({ key: 'r' }, h.cx);
+    else h.click('focus-action-1');
+    assert.deepEqual(h.state.closed, ['dialog']);
+    assert.deepEqual(h.state.overlays.at(-1).props, { role: 'rename', cell: id });
+    const dialog = harness('rename', h.state.tree);
+    dialog.input.text = 'My cell';
+    dialog.input.handlers.submit({}, dialog.cx);
+    const header = model.findCell(dialog.state.tree, id).children.find(child => child.content?.props?.role === 'cell');
+    assert.equal(header.content.props.name, 'My cell');
+    assert.deepEqual(model.selection(model.findCell(dialog.state.tree, id)), select(1));
   }
 });
 
