@@ -1,0 +1,4 @@
+default task=install
+task install {
+  cmd "uv run native/install.py"
+}
