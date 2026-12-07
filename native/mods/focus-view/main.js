@@ -11,6 +11,8 @@ const ACTIVE_KEY = "focus-view.active-terminal";
 const CELL_KEY = "focus-view.active-cell";
 const EMPTY_KEY = "focus-view.empty-focus";
 const TAB_FOCUS_KEY = "focus-view.tab-focus";
+const ACTIONS_OWNER_KEY = "focus-view.actions-owner";
+const ACTIONS_FOCUS_KEY = "focus-view.actions-focus";
 const ZOOM_KEY = "focus-view.panel-zoom";
 const ATTENTION_KEY = "focus-view.attention-served";
 const ACTIONS = {
@@ -90,8 +92,10 @@ export default class FocusView extends View {
       cx.timer.after(0, () => { this.toolbarVisible = true; cx.notify(); });
     }
     if (this.options().role === "actions") {
+      setShared(ACTIONS_OWNER_KEY, this.focusOwner);
+      setShared(ACTIONS_FOCUS_KEY, null);
       this.setActionMenu(null, cx);
-      cx.timer.after(0, () => this.handle.focus());
+      cx.timer.after(0, () => this.focusActions());
     }
     if (this.options().role === "rename") {
       const cell = findCell(this.current(), this.options().cell);
@@ -114,6 +118,10 @@ export default class FocusView extends View {
   colors() { return theme(); }
   close(cx) {
     this.pickerClosed = true;
+    if (shared(ACTIONS_OWNER_KEY) === this.focusOwner) {
+      setShared(ACTIONS_OWNER_KEY, null);
+      setShared(ACTIONS_FOCUS_KEY, null);
+    }
     if (this.assigningTerminal && shared(TAB_FOCUS_KEY)?.token === this.assignmentToken) setShared(TAB_FOCUS_KEY, null);
     const id = this.options().overlay;
     if (cx) {
@@ -291,6 +299,10 @@ export default class FocusView extends View {
           const current = findCell(this.current(), cell.id);
           if (!current || (selection(current)?.terminal ?? null) !== terminal) return;
           if (!terminal || terminals().some(item => item.address === terminal && item.state === "live")) this.focusCell(cell.id);
+          // A window overlay survives layout.set, but must reclaim its native
+          // focus target, even when the new tab's terminal is offline.
+          const owner = shared(ACTIONS_OWNER_KEY);
+          if (owner) setShared(ACTIONS_FOCUS_KEY, { owner, token: pending.token });
         });
         if (shared(TAB_FOCUS_KEY)?.token === pending.token) setShared(TAB_FOCUS_KEY, null);
       });
@@ -982,7 +994,28 @@ export default class FocusView extends View {
           .bg(index === active ? t.accent : t.popover)
           .tooltip(`Tab ${index + 1}${index === active ? " (current)" : ""}`))));
   }
+  focusActions() {
+    if (this.pickerClosed || this.options().role !== "actions" || checking() ||
+        shared(ACTIONS_OWNER_KEY) !== this.focusOwner || shared("layout") !== MOD ||
+        !appWindow()?.visible || shared(ZOOM_KEY)?.overlay) return;
+    if (this.searching) this.input.focus();
+    else this.handle.focus();
+  }
+  restoreActionsFocus() {
+    const request = shared(ACTIONS_FOCUS_KEY);
+    if (this.pickerClosed || request?.owner !== this.focusOwner ||
+        shared(ACTIONS_OWNER_KEY) !== this.focusOwner || this.actionsFocusToken === request.token) return;
+    this.actionsFocusToken = request.token;
+    this.afterMount(() => {
+      // A newer handoff or a replacement/closed window invalidates this work.
+      if (shared(ACTIONS_FOCUS_KEY)?.token !== request.token ||
+          shared(ACTIONS_OWNER_KEY) !== this.focusOwner) return;
+      setShared(ACTIONS_FOCUS_KEY, null);
+      this.focusActions();
+    });
+  }
   renderActions() {
+    this.restoreActionsFocus();
     if (this.moveTabSource) return this.renderMoveTab();
     if (this.closeTabCell) return this.renderCloseTab();
     const t = this.colors();

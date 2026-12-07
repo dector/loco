@@ -37,7 +37,15 @@ function harness(role, tree = model.createLayout(), overrides = {}) {
     terminals: [{ address: 't1', state: 'live' }, { address: 't2', state: 'live' }],
   };
   Object.assign(state, overrides);
-  const input = { handlers: {}, text: '', on(name, callback) { this.handlers[name] = callback; }, value() { return this.text; }, focus() {}, blur() { state.inputBlurred = true; } };
+  // Separate mod instances share the host layout, shared store, and keyboard.
+  const runtime = overrides.runtime;
+  if (runtime) {
+    state.shared = runtime.shared;
+    for (const key of ['tree', 'visible', 'focused']) Object.defineProperty(state, key, {
+      get: () => runtime[key], set: value => { runtime[key] = value; },
+    });
+  }
+  const input = { handlers: {}, text: '', on(name, callback) { this.handlers[name] = callback; }, value() { return this.text; }, focus() { state.inputFocused = true; if (runtime) runtime.keyboard = `${state.props.overlay}:input`; }, blur() { state.inputBlurred = true; } };
   const imports = {
     View: class {}, div: element, svg: path => { const el = element(); el._node.asset = path; return el; }, h_flex: element, v_flex: element,
     Input: { new: element }, InputState: { new: options => { input.text = options?.value ?? ''; return input; } },
@@ -51,7 +59,7 @@ function harness(role, tree = model.createLayout(), overrides = {}) {
     },
     checking: () => state.isChecking, focused: () => state.focused ?? null, appWindow: () => ({ visible: state.visible }),
     layouts: () => ['main', 'terminals', 'focus-view'], spaces: () => state.spaces, panes: () => state.panes, terminals: () => state.terminals, agents: () => state.agents ?? [],
-    run: (command, args) => { state.calls.push({ command, args }); if (command === 'layout.set') state.tree = args.layout; if (command === 'pane.focus') state.handleFocused = false; },
+    run: (command, args) => { state.calls.push({ command, args }); if (command === 'layout.set') state.tree = args.layout; if (command === 'pane.focus') { state.handleFocused = false; if (runtime) runtime.keyboard = args.terminal; } },
     shared: key => state.shared.get(key), setShared: (key, value) => state.shared.set(key, value),
     openOverlay: spec => { state.overlays.push(spec); return `overlay-${state.overlays.length}`; }, closeOverlay: id => state.closed.push(id), ...model,
   };
@@ -59,7 +67,7 @@ function harness(role, tree = model.createLayout(), overrides = {}) {
     .split('\n').filter(line => !line.startsWith('import ')).join('\n').replace('export default class FocusView', 'return class FocusView');
   const FocusView = new Function(...Object.keys(imports), source)(...Object.values(imports));
   const view = new FocusView();
-  const cx = { spawn: callback => state.tasks.push(callback), focus_handle: () => ({ focus() { state.handleFocused = true; }, is_focused() { return Boolean(state.handleFocused); } }), notify() {}, stop_propagation() {}, timer: { after: (ms, callback) => { (state.delays ??= []).push(ms); state.deferred.push(() => callback(cx)); }, every: (_ms, callback) => state.timers.push(callback) } };
+  const cx = { spawn: callback => state.tasks.push(callback), focus_handle: () => ({ focus() { state.handleFocused = true; if (runtime) runtime.keyboard = `${state.props.overlay}:handle`; }, is_focused() { return Boolean(state.handleFocused); } }), notify() {}, stop_propagation() {}, timer: { after: (ms, callback) => { (state.delays ??= []).push(ms); state.deferred.push(() => callback(cx)); }, every: (_ms, callback) => state.timers.push(callback) } };
   view.init(state.props, cx);
   const click = id => {
     const node = byId(state.props.role === 'toolbar' ? view.renderToolbarPanel() : view.render(), id);
@@ -169,6 +177,112 @@ test('action overlay lets the mod handle Escape instead of host dismissal', asyn
   assert.equal(h.state.overlays.at(-1).props.role, 'actions');
   assert.equal(h.state.overlays.at(-1).kind, 'window');
   assert.equal(h.state.overlays.at(-1).frame, 'none');
+});
+
+function actionsTabHarness() {
+  let tree = model.createLayout(1, 1, [select(1)]);
+  tree = model.addTab(tree, model.cells(tree)[0].id, select(2));
+  const runtime = { tree, shared: new Map([['layout', 'focus-view']]), visible: true, focused: { terminal: 't2' } };
+  const toolbar = harness('toolbar', tree, { runtime });
+  while (toolbar.state.deferred.length) toolbar.state.deferred.shift()();
+  const actions = harness('actions', tree, { runtime });
+  while (actions.state.deferred.length) actions.state.deferred.shift()();
+  return { runtime, toolbar, actions };
+}
+
+for (const command of ['tab-next', 'tab-prev']) {
+  for (const search of [false, true]) {
+    test(`actions retain ${search ? 'search input' : 'menu'} focus after ${command} host handoff`, async () => {
+      const { runtime, toolbar, actions } = actionsTabHarness();
+      if (search) {
+        actions.view.renderActions().events.on_key_down({ key: '/' }, actions.cx);
+        actions.input.text = 'cell';
+        actions.input.handlers.change({}, actions.cx);
+      }
+      toolbar.state.tasks[0]();
+      toolbar.state.commandWaiters.shift()(command);
+      await Promise.resolve();
+      assert.equal(model.selection(model.cells(runtime.tree)[0]).terminal, 't1');
+      toolbar.state.deferred.shift()();
+      assert.equal(runtime.keyboard, 't1', 'deferred pane.focus reproduces the lost overlay focus');
+      actions.view.render();
+      actions.view.render();
+      assert.equal(actions.state.deferred.length, 1, 'rerenders deduplicate the one-shot request');
+      actions.state.deferred.shift()();
+      assert.equal(runtime.keyboard, `dialog:${search ? 'input' : 'handle'}`);
+      assert.equal(actions.view.filter, search ? 'cell' : '');
+      assert.equal(runtime.shared.get('focus-view.actions-focus'), null);
+      actions.view.render();
+      assert.equal(actions.state.deferred.length, 0, 'no recurring focus work');
+      if (!search) {
+        actions.view.render().events.on_key_down({ key: 'c' }, actions.cx);
+        assert.equal(actions.view.actionMenu, 'cell', 'menu accepts keyboard commands after handoff');
+      }
+    });
+  }
+}
+
+test('closed actions never reclaim focus before or after a queued tab handoff', () => {
+  for (const hostClose of [false, true]) for (const afterHandoff of [false, true]) {
+    const { runtime, toolbar, actions } = actionsTabHarness();
+    toolbar.view.cycleTab(1);
+    if (afterHandoff) {
+      toolbar.state.deferred.shift()();
+      actions.view.render();
+    }
+    actions.view.close(hostClose ? actions.cx : undefined);
+    while (toolbar.state.deferred.length) toolbar.state.deferred.shift()();
+    while (actions.state.deferred.length) actions.state.deferred.shift()();
+    actions.view.render();
+    assert.equal(runtime.keyboard, 't1');
+    assert.equal(runtime.shared.get('focus-view.actions-owner'), null);
+    assert.equal(runtime.shared.get('focus-view.actions-focus'), null);
+    assert.equal(actions.state.deferred.length, 0);
+  }
+});
+
+test('rapid tab handoffs invalidate old requests and respect actions ownership', () => {
+  const { runtime, toolbar, actions } = actionsTabHarness();
+  toolbar.view.cycleTab(1);
+  toolbar.view.cycleTab(-1);
+  toolbar.state.deferred.shift()();
+  assert.equal(runtime.shared.get('focus-view.actions-focus'), null, 'stale handoff publishes nothing');
+  toolbar.state.deferred.shift()();
+  actions.view.render();
+  toolbar.view.cycleTab(1);
+  toolbar.state.deferred.shift()();
+  actions.state.deferred.shift()();
+  assert.equal(runtime.keyboard, 't1', 'old request cannot reclaim focus after a newer handoff');
+  actions.view.render();
+  actions.state.deferred.shift()();
+  assert.equal(runtime.keyboard, 'dialog:handle');
+  const replacement = harness('actions', runtime.tree, { runtime, props: { role: 'actions', overlay: 'replacement' } });
+  replacement.state.deferred.shift()();
+  actions.view.close(actions.cx);
+  assert.equal(runtime.shared.get('focus-view.actions-owner'), replacement.view.focusOwner);
+  toolbar.view.cycleTab(1);
+  toolbar.state.deferred.shift()();
+  actions.view.render();
+  replacement.view.render();
+  replacement.state.deferred.shift()();
+  assert.equal(runtime.keyboard, 'replacement:handle');
+});
+
+test('queued actions refocus does not steal focus in hidden or departed windows', () => {
+  for (const invalidate of [
+    runtime => { runtime.visible = false; },
+    runtime => { runtime.shared.set('layout', 'main'); },
+    runtime => { runtime.shared.set('focus-view.panel-zoom', { overlay: 'zoom' }); },
+  ]) {
+    const { runtime, toolbar, actions } = actionsTabHarness();
+    toolbar.view.cycleTab(1);
+    toolbar.state.deferred.shift()();
+    actions.view.render();
+    invalidate(runtime);
+    actions.state.deferred.shift()();
+    assert.equal(runtime.keyboard, 't1');
+    assert.equal(runtime.shared.get('focus-view.actions-focus'), null);
+  }
 });
 
 test('Escape from Tabs and Cell returns to root without closing', () => {
