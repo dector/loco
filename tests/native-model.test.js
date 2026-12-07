@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { MOD, ROOT, MAX_CELLS, newCell, createLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, assertFocus, normalizeLayout, catalog, panelTabs, activeTab, addTab, switchTab, moveTab, moveTabToCell, removeTab, usedTerminals } from '../native/mods/focus-view/model.js';
+import { MOD, ROOT, MAX_CELLS, newCell, createLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, assertFocus, normalizeLayout, catalog, panelTabs, activeTab, addTab, switchTab, moveTab, moveTabToCell, removeTab, usedTerminals, swapCells, relocateCell, mergeCells, toggleFoldCell, isFolded, foldAxis } from '../native/mods/focus-view/model.js';
 
 const chosen = n => ({ terminal: `machine/t${n}`, tabId: `tab${n}`, tabName: `Work ${n}`, spaceName: 'Project', machine: 'machine' });
 test('moving tabs preserves legacy singles, empty slots, and immutable input', () => {
@@ -577,6 +577,184 @@ test('whole-cell moves preserve IDs, tabs and names while slot constraints stay 
     assertFocus(layout);
   }
   assert.deepEqual(initial, original);
+});
+
+test('overview swaps arbitrary nested cells while retaining slot sizing and folded payloads', () => {
+  let layout = createLayout(2, 2, [1, 2, 3, 4].map(chosen));
+  const [sourceId, , , targetId] = cells(layout).map(cell => cell.id);
+  layout = splitCell(layout, targetId, 'down');
+  layout = renameCell(addTab(layout, sourceId, chosen(5)), sourceId, 'Source');
+  Object.assign(findCell(layout, sourceId), { size: { px: 360 }, min: 100, max: 500 });
+  Object.assign(findCell(layout, targetId), { size: { weight: 7 }, min: 20 });
+  layout = toggleFoldCell(layout, sourceId);
+  const original = structuredClone(layout);
+  const sourceIndex = cells(layout).findIndex(cell => cell.id === sourceId);
+  const targetIndex = cells(layout).findIndex(cell => cell.id === targetId);
+  const result = swapCells(freeze(layout), sourceId, targetId);
+  assert.equal(cells(result)[sourceIndex].id, targetId);
+  assert.equal(cells(result)[targetIndex].id, sourceId);
+  assert.deepEqual(panelTabs(findCell(result, sourceId)), [chosen(1), chosen(5)]);
+  assert.equal(findCell(result, sourceId).children[1].content.props.name, 'Source');
+  assert.equal(isFolded(findCell(result, sourceId)), true);
+  assert.equal(foldAxis(findCell(result, sourceId)), 'column');
+  const unfolded = toggleFoldCell(result, sourceId);
+  assert.deepEqual(findCell(unfolded, sourceId).size, { weight: 7 });
+  assert.equal(findCell(unfolded, sourceId).min, 20);
+  assert.equal(findCell(unfolded, sourceId).max, undefined);
+  assert.deepEqual(findCell(result, targetId).size, { px: 360 });
+  assert.equal(findCell(result, targetId).min, 100);
+  assert.equal(findCell(result, targetId).max, 500);
+  assert.deepEqual(swapCells(result, sourceId, targetId), original);
+  assert.deepEqual(layout, original);
+  assertFocus(result);
+});
+
+test('overview relocation preserves nested cell payloads and target slot in every direction', () => {
+  for (const direction of ['left', 'right', 'up', 'down']) {
+    let layout = createLayout(2, 2, [1, 2, 3, 4].map(chosen));
+    const [sourceId, siblingId, , targetId] = cells(layout).map(cell => cell.id);
+    layout = renameCell(addTab(layout, sourceId, chosen(5)), sourceId, 'Moved');
+    layout = addTab(layout, targetId, chosen(6));
+    const oldParent = layout.children[1].children[0];
+    Object.assign(oldParent, { size: { px: 400 }, min: 50 });
+    Object.assign(findCell(layout, targetId), { size: { weight: 3 }, min: 80, max: 900 });
+    const ids = cells(layout).map(cell => cell.id).sort();
+    const payloads = new Map(cells(layout).map(cell => [cell.id, structuredClone(cell.children)]));
+    const before = JSON.stringify(layout);
+    const result = relocateCell(freeze(layout), sourceId, targetId, direction);
+    assert.deepEqual(cells(result).map(cell => cell.id).sort(), ids);
+    assert.equal(nodes(result).some(node => node.id === oldParent.id), false);
+    assert.deepEqual(findCell(result, siblingId).size, { px: 400 });
+    assert.equal(findCell(result, siblingId).min, 50);
+    const wrapper = nodes(result).find(node => node.children?.some(child => child.id === targetId));
+    assert.equal(wrapper.type, ['left', 'right'].includes(direction) ? 'row' : 'column');
+    assert.deepEqual(wrapper.children.map(cell => cell.id), ['left', 'up'].includes(direction) ? [sourceId, targetId] : [targetId, sourceId]);
+    assert.deepEqual(wrapper.size, { weight: 3 });
+    assert.equal(wrapper.min, 80);
+    assert.equal(wrapper.max, 900);
+    for (const id of [sourceId, targetId]) {
+      assert.deepEqual(findCell(result, id).size, { weight: 1 });
+      assert.equal(findCell(result, id).min, undefined);
+      assert.equal(findCell(result, id).max, undefined);
+    }
+    for (const cell of cells(result)) assert.deepEqual(cell.children, payloads.get(cell.id));
+    assert.equal(JSON.stringify(layout), before);
+    safety(result);
+  }
+});
+
+test('overview relocation collapses an emptied branch and a shared source parent without losing the target', () => {
+  for (const columns of [1, 2]) {
+    const layout = createLayout(columns, 2, [chosen(1), chosen(2)]);
+    const [source, target] = cells(layout);
+    const sourceParentId = layout.children[1].children[0].id;
+    const result = relocateCell(freeze(layout), source.id, target.id, 'up');
+    assert.equal(cells(result).length, columns * 2);
+    assert.deepEqual(cells(result).map(cell => cell.id).sort(), cells(layout).map(cell => cell.id).sort());
+    assert.equal(nodes(result).some(node => node.id === sourceParentId), false);
+    assert.deepEqual(addresses(result).sort(), addresses(layout).sort());
+    safety(result);
+  }
+});
+
+test('overview relocation retains folds and saved body visibility across axes and at capacity', () => {
+  let layout = createLayout(4, 4, Array.from({ length: 16 }, (_, i) => chosen(i)));
+  const [sourceId, targetId] = cells(layout).map(cell => cell.id);
+  findCell(layout, sourceId).children[0].hidden = false;
+  layout = toggleFoldCell(toggleFoldCell(layout, sourceId), targetId);
+  const result = relocateCell(freeze(layout), sourceId, targetId, 'down');
+  assert.equal(cells(result).length, MAX_CELLS);
+  for (const id of [sourceId, targetId]) {
+    const cell = findCell(result, id);
+    assert.equal(isFolded(cell), true);
+    assert.equal(foldAxis(cell), 'column');
+    assert.deepEqual(cell.size, { px: 26 });
+    assert.equal(cell.children[0].hidden, true);
+    const unfolded = findCell(toggleFoldCell(result, id), id);
+    assert.deepEqual(unfolded.size, { weight: 1 });
+    assert.equal(unfolded.min, undefined);
+    assert.equal(unfolded.max, undefined);
+  }
+  assert.equal(findCell(toggleFoldCell(result, sourceId), sourceId).children[0].hidden, false);
+  assert.deepEqual(usedTerminals(result), usedTerminals(layout));
+  assertFocus(result);
+});
+
+test('overview merge appends every source tab, selects its active tab and collapses its parent atomically', () => {
+  let layout = createLayout(2, 1, [chosen(1), chosen(2)]);
+  const [sourceId, targetId] = cells(layout).map(cell => cell.id);
+  layout = splitCell(layout, sourceId, 'down');
+  layout = addTab(addTab(addTab(layout, sourceId, chosen(3)), sourceId), sourceId, chosen(4));
+  layout = switchTab(layout, sourceId, -2);
+  layout = renameCell(addTab(layout, targetId, chosen(5)), targetId, 'Target');
+  layout = toggleFoldCell(layout, targetId);
+  const sourceParent = nodes(layout).find(node => node.children?.some(child => child.id === sourceId));
+  Object.assign(sourceParent, { size: { px: 300 }, min: 75 });
+  const siblingId = sourceParent.children[1].id;
+  const snapshot = structuredClone(layout);
+  const result = mergeCells(freeze(layout), sourceId, targetId);
+  assert.equal(findCell(result, sourceId), undefined);
+  assert.equal(cells(result).length, 2);
+  assert.equal(nodes(result).some(node => node.id === sourceParent.id), false);
+  assert.deepEqual(findCell(result, siblingId).size, { px: 300 });
+  assert.equal(findCell(result, siblingId).min, 75);
+  const target = findCell(result, targetId);
+  assert.deepEqual(panelTabs(target), [chosen(2), chosen(5), chosen(1), chosen(3), null, chosen(4)]);
+  assert.equal(activeTab(target), 3);
+  assert.deepEqual(selection(target), chosen(3));
+  assert.deepEqual(target.children[0].content, { terminal: chosen(3).terminal });
+  assert.equal(target.children[1].content.props.name, 'Target');
+  assert.equal(isFolded(target), true);
+  assert.deepEqual(usedTerminals(result), usedTerminals(layout));
+  assert.deepEqual(layout, snapshot);
+  assertFocus(result);
+});
+
+test('overview merge of the final pair preserves empty tabs and folded survivor slot sizing', () => {
+  let layout = createLayout(1, 1, [chosen(1)]);
+  const targetId = cells(layout)[0].id;
+  layout = splitCell(layout, targetId, 'right');
+  const sourceId = cells(layout)[1].id;
+  layout = addTab(layout, sourceId, chosen(2));
+  layout = addTab(layout, sourceId);
+  const wrapper = nodes(layout).find(node => node.children?.some(child => child.id === sourceId));
+  Object.assign(wrapper, { size: { px: 640 }, min: 120, max: 800 });
+  layout = toggleFoldCell(toggleFoldCell(layout, sourceId), targetId);
+  const result = mergeCells(freeze(layout), sourceId, targetId);
+  assert.equal(cells(result).length, 1);
+  assert.deepEqual(panelTabs(cells(result)[0]), [chosen(1), null, chosen(2), null]);
+  assert.equal(activeTab(cells(result)[0]), 3);
+  assert.equal(selection(cells(result)[0]), null);
+  const unfolded = toggleFoldCell(result, targetId);
+  assert.deepEqual(cells(unfolded)[0].size, { px: 640 });
+  assert.equal(cells(unfolded)[0].min, 120);
+  assert.equal(cells(unfolded)[0].max, 800);
+  assert.deepEqual(usedTerminals(result), usedTerminals(layout));
+  assertFocus(result);
+});
+
+test('overview edits reject invalid inputs and safely no-op on self, including the last cell', () => {
+  for (const count of [1, 2]) {
+    const layout = freeze(createLayout(count, 1, [chosen(1)]));
+    const id = cells(layout)[0].id;
+    for (const operation of [swapCells, mergeCells, (tree, source, target) => relocateCell(tree, source, target, 'left')]) {
+      assert.deepEqual(operation(layout, id, id), layout);
+      for (const missing of ['missing', undefined, null]) {
+        assert.throws(() => operation(layout, id, missing), /not found/);
+        assert.throws(() => operation(layout, missing, id), /not found/);
+      }
+      const malformed = structuredClone(layout);
+      malformed.id = 'other';
+      assert.throws(() => operation(malformed, id, id), /Invalid focus layout/);
+    }
+    for (const direction of ['diagonal', 'x', 'toString', undefined, null]) {
+      assert.throws(() => relocateCell(layout, id, id, direction), /direction/);
+    }
+    const duplicate = structuredClone(layout);
+    const props = cells(duplicate)[0].children[1].content.props;
+    props.tabs = [chosen(1), chosen(1)]; props.activeTab = 0;
+    for (const operation of [swapCells, mergeCells]) assert.throws(() => operation(duplicate, id, id), /duplicate terminal/);
+  }
 });
 
 test('picker reservations include inactive terminals, excluding only the replaced active tab', () => {

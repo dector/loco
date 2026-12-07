@@ -310,8 +310,21 @@ export function moveCell(layout, id, direction) {
   const result = editable(layout, id);
   const target = directionalTarget(result, id, direction, () => true);
   if (!target) return result;
-  const from = findCell(result, id);
-  const to = findCell(result, target.id);
+  return swapCells(result, id, target.id);
+}
+function editablePair(layout, sourceId, targetId) {
+  const result = editable(layout);
+  for (const id of [sourceId, targetId]) {
+    if (!findCell(result, id)) throw new Error(`Focus cell not found: ${id}`);
+  }
+  return result;
+}
+// Arbitrary overview swaps retain authored constraints at each original slot.
+export function swapCells(layout, sourceId, targetId) {
+  const result = editablePair(layout, sourceId, targetId);
+  if (sourceId === targetId) return finish(result);
+  const from = findCell(result, sourceId);
+  const to = findCell(result, targetId);
   const slot = {};
   transferSize(from, slot);
   transferSize(to, from);
@@ -461,9 +474,9 @@ export function splitCell(layout, id, direction) {
   replace(result.children[1], id, wrapper);
   return finish(result);
 }
-export function removeCell(layout, id) {
-  const result = editable(layout, id);
-  if (cells(result).length === 1) return assignCell(result, id, null);
+// Detach without validating the intermediate tree: relocation and merging must
+// finish their atomic edits before terminal uniqueness/count validation.
+function detachCell(layout, id) {
   function prune(node) {
     if (node.id === id) return null;
     if (isCell(node)) return node;
@@ -475,7 +488,43 @@ export function removeCell(layout, id) {
     if (node.id !== 'fv-board' && previousLength > 1 && node.children.length === 1) return transferSize(node, node.children[0]);
     return node;
   }
-  result.children[1] = prune(result.children[1]);
+  layout.children[1] = prune(layout.children[1]);
+}
+export function removeCell(layout, id) {
+  const result = editable(layout, id);
+  if (cells(result).length === 1) return assignCell(result, id, null);
+  detachCell(result, id);
+  return finish(result);
+}
+// Move an existing cell into a new subdivision of the target's slot. The
+// wrapper inherits that slot; both children start with equal authored weights.
+export function relocateCell(layout, sourceId, targetId, direction) {
+  if (!['left', 'right', 'up', 'down'].includes(direction)) throw new Error('Relocate direction must be left, right, up or down');
+  const result = editablePair(layout, sourceId, targetId);
+  if (sourceId === targetId) return finish(result);
+  const source = findCell(result, sourceId);
+  detachCell(result, sourceId);
+  const target = findCell(result, targetId);
+  const before = direction === 'left' || direction === 'up';
+  const type = direction === 'left' || direction === 'right' ? 'row' : 'column';
+  const wrapper = transferSize(target, group(type, before ? [source, target] : [target, source]));
+  neutralSize(source);
+  neutralSize(target);
+  replace(result.children[1], targetId, wrapper);
+  return finish(result);
+}
+// Preserve all tabs (including empty ones), selecting the source's active tab.
+export function mergeCells(layout, sourceId, targetId) {
+  const result = editablePair(layout, sourceId, targetId);
+  if (sourceId === targetId) return finish(result);
+  const source = findCell(result, sourceId);
+  const target = findCell(result, targetId);
+  const props = cellHeader(target).content.props;
+  const offset = panelTabs(target).length;
+  props.tabs = [...panelTabs(target), ...panelTabs(source)];
+  props.activeTab = offset + activeTab(source);
+  setActiveSelection(target, props.tabs[props.activeTab]);
+  detachCell(result, sourceId);
   return finish(result);
 }
 export function reshape(layout, columns, rows) {

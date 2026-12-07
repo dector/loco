@@ -139,7 +139,7 @@ function harness(role, tree = model.createLayout(), overrides = {}) {
     },
     checking: () => state.isChecking, focused: () => state.focused ?? null, appWindow: () => ({ visible: state.visible }),
     layouts: () => ['main', 'terminals', 'focus-view'], spaces: () => state.spaces, panes: () => state.panes, terminals: () => state.terminals, agents: () => state.agents ?? [],
-    run: (command, args) => { state.calls.push({ command, args }); if (command === 'layout.set') state.tree = args.layout; if (command === 'pane.focus') { state.handleFocused = false; if (runtime) runtime.keyboard = args.terminal; } },
+    run: (command, args) => { state.calls.push({ command, args }); if (command === 'layout.set') { if (state.layoutSetError) throw new Error(state.layoutSetError); if (state.queueLayoutSets) state.pendingLayout = args.layout; else state.tree = args.layout; } if (command === 'pane.focus') { state.handleFocused = false; if (runtime) runtime.keyboard = args.terminal; } },
     shared: key => state.shared.get(key), setShared: (key, value) => state.shared.set(key, value),
     openOverlay: spec => { state.overlays.push(spec); return `overlay-${state.overlays.length}`; }, closeOverlay: id => state.closed.push(id), ...model,
   };
@@ -157,6 +157,226 @@ function harness(role, tree = model.createLayout(), overrides = {}) {
   };
   return { state, view, cx, input, click };
 }
+
+function textContent(tree) {
+  if (typeof tree === 'string') return tree;
+  return (tree?._node?.children ?? []).map(textContent).join('\n');
+}
+function overviewMouse(h, cell, event) {
+  const tile = byId(h.view.render(), `focus-overview-tile-${cell}`);
+  assert.ok(tile, `Expected overview tile ${cell}`);
+  tile.events[event]({}, h.cx);
+}
+
+test('Overview opens a separate 1100x760 window from the root click or O shortcut', () => {
+  for (const method of ['click', 'key']) {
+    const tree = model.createLayout(2, 1, [select(1), select(2)]);
+    const h = harness('actions', tree);
+    if (method === 'click') h.click('focus-action-1');
+    else h.view.renderActions().events.on_key_down({ key: 'o' }, h.cx);
+    assert.deepEqual(h.state.overlays, [{ mod: model.MOD, kind: 'window',
+      props: { role: 'layout-overview', cell: model.cells(tree)[0].id }, width: 1100, height: 760 }]);
+    assert.deepEqual(h.state.closed, ['dialog']);
+    assert.deepEqual(h.state.calls, []);
+    assert.deepEqual(h.state.tree, tree);
+  }
+});
+
+test('layout Overview renders nested groups and named, folded, active and empty tabs', () => {
+  let tree = model.createLayout(2, 1, [select(1), select(2)]);
+  const first = model.cells(tree)[0].id;
+  tree = model.splitCell(tree, first, 'down');
+  tree = model.renameCell(tree, first, 'Build');
+  tree = model.addTab(tree, first, select(3));
+  tree = model.toggleFoldCell(tree, first);
+  const h = harness('layout-overview', tree);
+  const rendered = h.view.render();
+  const board = tree.children[1];
+  assert.ok(byId(rendered, `focus-overview-group-${board.id}`));
+  const checkGroups = node => {
+    if (model.findCell(tree, node.id)) return;
+    const group = byId(rendered, `focus-overview-group-${node.id}`);
+    assert.ok(group, `Expected subdivision ${node.id}`);
+    assert.match(textContent(group), new RegExp(`${node.type === 'row' ? 'side by side →' : 'stacked ↓'} · ${node.children.length} children`));
+    for (const child of node.children) {
+      assert.ok(byId(group, `focus-overview-${model.findCell(tree, child.id) ? 'tile' : 'group'}-${child.id}`));
+      checkGroups(child);
+    }
+  };
+  checkGroups(board);
+  assert.match(textContent(rendered), /Group 1/);
+  assert.match(textContent(rendered), /Empty tab/);
+  const tile = byId(rendered, `focus-overview-tile-${first}`);
+  assert.match(textContent(tile), /Tile 1 · Selected · Folded/);
+  assert.match(textContent(tile), /Build/);
+  assert.match(textContent(tile), /○ Project \/ Tab 1 · t1/);
+  assert.match(textContent(tile), /● Project \/ Tab 3 · t3/);
+  assert.match(tile.styles.tooltip, /Board.*Tile 1/);
+  assert.equal(h.state.tree, tree, 'rendering does not rewrite the saved board');
+});
+
+test('Overview mouse down on a source and mouse up on a target swaps whole tiles', () => {
+  let tree = model.createLayout(2, 1, [select(1), select(2)]);
+  const [source, target] = model.cells(tree).map(cell => cell.id);
+  tree = model.addTab(tree, source, select(3));
+  const h = harness('layout-overview', tree);
+  overviewMouse(h, source, 'on_mouse_down');
+  assert.equal(h.view.overviewDrag, source);
+  assert.equal(h.state.tree, tree);
+  overviewMouse(h, target, 'on_mouse_up');
+  assert.deepEqual(h.state.tree, model.swapCells(tree, source, target));
+  assert.deepEqual(model.panelTabs(model.findCell(h.state.tree, source)), [select(1), select(3)]);
+  assert.equal(h.view.overviewDrag, null);
+  assert.equal(h.view.overviewSelected, source);
+  assert.equal(h.view.overviewUndo.length, 1);
+  h.click('focus-overview-undo');
+  assert.deepEqual(h.state.tree, tree);
+  assert.equal(h.view.overviewUndo.length, 0);
+});
+
+test('Overview mouse insertion relocates tiles beside targets in all four directions', () => {
+  for (const direction of ['left', 'right', 'up', 'down']) {
+    const tree = model.createLayout(2, 1, [select(1), select(2)]);
+    const [source, target] = model.cells(tree).map(cell => cell.id);
+    const h = harness('layout-overview', tree);
+    h.click(`focus-overview-mode-${direction}`);
+    overviewMouse(h, source, 'on_mouse_down');
+    overviewMouse(h, target, 'on_mouse_up');
+    assert.equal(h.view.error, '');
+    const findParent = node => node.children?.some(child => child.id === target) ? node
+      : node.children?.map(findParent).find(Boolean);
+    const group = findParent(h.state.tree.children[1]);
+    assert.equal(group.type, ['left', 'right'].includes(direction) ? 'row' : 'column');
+    assert.deepEqual(group.children.map(cell => cell.id), ['left', 'up'].includes(direction) ? [source, target] : [target, source]);
+    assert.equal(model.cells(h.state.tree).length, 2);
+    assert.deepEqual(model.panelTabs(model.findCell(h.state.tree, source)), [select(1)]);
+    h.click('focus-overview-undo');
+    assert.deepEqual(h.state.tree, tree);
+  }
+});
+
+test('Overview click destination merge preserves every tab and removes only the source tile', () => {
+  let tree = model.createLayout(2, 1, [select(1), select(2)]);
+  const [source, target] = model.cells(tree).map(cell => cell.id);
+  tree = model.addTab(tree, source, select(3));
+  tree = model.addTab(tree, target, null);
+  const h = harness('layout-overview', tree);
+  h.click('focus-overview-mode-merge');
+  h.click('focus-overview-destination');
+  overviewMouse(h, target, 'on_mouse_down');
+  assert.equal(h.view.overviewSelected, source, 'arming preserves the source during a target click');
+  overviewMouse(h, target, 'on_mouse_up');
+  assert.equal(model.findCell(h.state.tree, source), undefined);
+  assert.equal(model.cells(h.state.tree).length, 1);
+  assert.deepEqual(model.panelTabs(model.findCell(h.state.tree, target)), [select(2), null, select(1), select(3)]);
+  assert.equal(h.view.overviewSelected, target);
+  assert.equal(h.state.shared.get('focus-view.active-cell'), target);
+  assert.equal(h.view.overviewArmed, false);
+  h.click('focus-overview-undo');
+  assert.deepEqual(h.state.tree, tree);
+  assert.equal(h.view.overviewSelected, source);
+});
+
+test('Overview directional controls and arrow keys move tiles and Ctrl+Z restores them', () => {
+  for (const direction of ['left', 'up', 'down', 'right']) {
+    for (const method of ['click', 'key']) {
+      const tree = model.createLayout(3, 3, [select(1), select(2)]);
+      const selected = model.cells(tree)[4].id;
+      const h = harness('layout-overview', tree);
+      overviewMouse(h, selected, 'on_mouse_down');
+      overviewMouse(h, selected, 'on_mouse_up');
+      if (method === 'click') h.click(`focus-overview-nudge-${direction}`);
+      else h.view.render().events.on_key_down({ key: direction }, h.cx);
+      assert.deepEqual(h.state.tree, model.moveCell(tree, selected, direction));
+      assert.notDeepEqual(h.state.tree, tree);
+      assert.equal(h.view.overviewSelected, selected);
+      h.view.render().events.on_key_down({ key: 'z', modifiers: { control: true } }, h.cx);
+      assert.deepEqual(h.state.tree, tree);
+      assert.equal(h.view.overviewUndo.length, 0);
+    }
+  }
+});
+
+test('Overview failed edits and failed or stale undo never discard layout data or history', () => {
+  const tree = model.createLayout(2, 1, [select(1), select(2)]);
+  const [source, target] = model.cells(tree).map(cell => cell.id);
+  const h = harness('layout-overview', tree);
+  h.state.layoutSetError = 'Host rejected layout';
+  overviewMouse(h, source, 'on_mouse_down');
+  overviewMouse(h, target, 'on_mouse_up');
+  assert.match(h.view.error, /Host rejected layout/);
+  assert.deepEqual(h.state.tree, tree);
+  assert.equal(h.view.overviewUndo.length, 0);
+  h.state.layoutSetError = null;
+  overviewMouse(h, source, 'on_mouse_down');
+  overviewMouse(h, target, 'on_mouse_up');
+  const swapped = h.state.tree;
+  assert.equal(h.view.overviewUndo.length, 1);
+  h.state.layoutSetError = 'Host rejected undo';
+  h.click('focus-overview-undo');
+  assert.match(h.view.error, /Host rejected undo/);
+  assert.deepEqual(h.state.tree, swapped);
+  assert.equal(h.view.overviewUndo.length, 1);
+  h.state.layoutSetError = null;
+  h.state.tree = model.addTab(swapped, target, select(3));
+  const external = h.state.tree;
+  const writes = h.state.calls.length;
+  h.click('focus-overview-undo');
+  assert.match(h.view.error, /changed outside Overview/);
+  assert.deepEqual(h.state.tree, external);
+  assert.equal(h.state.calls.length, writes, 'stale undo must not write a layout');
+  assert.equal(h.view.overviewUndo.length, 1);
+  assert.deepEqual(model.panelTabs(model.findCell(h.state.tree, target)), [select(2), select(3)]);
+});
+
+test('Overview undo records intended results while the host layout command is still queued', () => {
+  const tree = model.createLayout(2, 1, [select(1), select(2)]);
+  const [source, target] = model.cells(tree).map(cell => cell.id);
+  const h = harness('layout-overview', tree, { queueLayoutSets: true });
+  overviewMouse(h, source, 'on_mouse_down');
+  overviewMouse(h, target, 'on_mouse_up');
+  assert.deepEqual(h.state.tree, tree, 'host snapshot remains old until command runs');
+  assert.equal(h.view.overviewUndo[0].after, JSON.stringify(h.state.pendingLayout));
+  h.state.tree = h.state.pendingLayout;
+  h.click('focus-overview-undo');
+  assert.equal(h.view.error, '');
+  assert.deepEqual(h.state.pendingLayout, tree);
+  assert.equal(h.view.overviewUndo.length, 0);
+  h.state.tree = h.state.pendingLayout;
+  h.click('focus-overview-nudge-left');
+  assert.equal(h.view.overviewUndo.length, 0, 'boundary no-ops do not create history');
+});
+
+test('Overview destination cancel, Escape and background release leave the board unchanged', () => {
+  const tree = model.createLayout(2, 1, [select(1), select(2)]);
+  const source = model.cells(tree)[0].id;
+  const h = harness('layout-overview', tree);
+  const key = () => h.view.render().events.on_key_down({ key: 'escape' }, h.cx);
+  h.click('focus-overview-destination');
+  assert.equal(h.view.overviewArmed, true);
+  h.click('focus-overview-destination');
+  assert.equal(h.view.overviewArmed, false);
+  h.click('focus-overview-destination');
+  key();
+  assert.equal(h.view.overviewArmed, false);
+  assert.deepEqual(h.state.closed, []);
+  overviewMouse(h, source, 'on_mouse_down');
+  key();
+  assert.equal(h.view.overviewDrag, null);
+  assert.deepEqual(h.state.closed, []);
+  overviewMouse(h, source, 'on_mouse_down');
+  h.view.render().events.on_mouse_up({}, h.cx);
+  assert.equal(h.view.overviewDrag, null);
+  assert.deepEqual(h.state.tree, tree);
+  assert.equal(h.view.overviewUndo.length, 0);
+  assert.deepEqual(h.state.calls, []);
+  key();
+  assert.deepEqual(h.state.closed, ['dialog']);
+  const close = harness('layout-overview', tree);
+  close.click('focus-close');
+  assert.deepEqual(close.state.closed, ['dialog']);
+  assert.deepEqual(close.state.tree, tree);
+});
 
 test('tab Move picks another cell, cancels safely, and appends the active tab', () => {
   const tree = model.createLayout(2, 1, [select(1), select(2)]);
@@ -404,10 +624,10 @@ test('Exit is last and leaves Focus View via click or search submit', () => {
   for (const method of ['click', 'submit']) {
     const h = harness('actions');
     h.state.shared.set('focus-view.return-layout', 'terminals');
-    assert.deepEqual(h.view.actionEntries(), ['Focus on next (0)', 'Tabs', 'Cell', 'Exit']);
+    assert.deepEqual(h.view.actionEntries(), ['Focus on next (0)', 'Overview', 'Tabs', 'Cell', 'Exit']);
     assert.equal(h.view.actionEntries().at(-1), 'Exit');
-    if (method === 'click') h.click('focus-action-3');
-    else { h.view.at = 3; h.input.handlers.submit({}, h.cx); }
+    if (method === 'click') h.click('focus-action-4');
+    else { h.view.at = 4; h.input.handlers.submit({}, h.cx); }
     assert.deepEqual(h.state.closed, ['dialog']);
     assert.deepEqual(h.state.calls.at(-1), { command: 'layout.switch', args: { name: 'terminals' } });
   }
@@ -418,17 +638,19 @@ test('menu indicators distinguish submenus from terminal actions', () => {
   const indicator = index => byId(h.view.renderActions(), `focus-action-indicator-${index}`)._node.children[0]._node.asset;
   const label = index => byId(h.view.renderActions(), `focus-action-label-${index}`)._node.children[0];
   assert.equal(indicator(0), 'mods/focus-view/icons/crosshair.svg');
-  assert.equal(indicator(1), 'mods/focus-view/icons/chevron-right.svg');
+  assert.equal(indicator(1), 'mods/focus-view/icons/columns-2-plus-right.svg');
   assert.equal(indicator(2), 'mods/focus-view/icons/chevron-right.svg');
-  assert.equal(indicator(3), 'mods/focus-view/icons/log-out.svg');
+  assert.equal(indicator(3), 'mods/focus-view/icons/chevron-right.svg');
+  assert.equal(indicator(4), 'mods/focus-view/icons/log-out.svg');
   assert.equal(label(0), 'Focus on next (0) ...');
-  assert.equal(label(1), '[Tabs]');
-  assert.equal(label(2), '[Cell]');
-  assert.equal(label(3), 'Exit ...');
-  const row = byId(h.view.renderActions(), 'focus-action-1')._node.children[0]._node.children[0];
-  assert.equal(row._node.children[0]._node.id, 'focus-action-indicator-1');
-  assert.equal(row._node.children[1]._node.id, 'focus-action-label-1');
-  h.click('focus-action-1');
+  assert.equal(label(1), 'Overview ...');
+  assert.equal(label(2), '[Tabs]');
+  assert.equal(label(3), '[Cell]');
+  assert.equal(label(4), 'Exit ...');
+  const row = byId(h.view.renderActions(), 'focus-action-2')._node.children[0]._node.children[0];
+  assert.equal(row._node.children[0]._node.id, 'focus-action-indicator-2');
+  assert.equal(row._node.children[1]._node.id, 'focus-action-label-2');
+  h.click('focus-action-2');
   assert.equal(indicator(0), 'mods/focus-view/icons/plus.svg');
   assert.equal(label(0), 'New Tab ...');
 });
@@ -505,7 +727,7 @@ test('Tabs submenu opens with T or click; New Tab uses N or click', () => {
     const tree = model.createLayout(2, 1, [select(1), select(2)]);
     const h = harness('actions', tree);
     const id = h.state.props.cell;
-    if (method === 'click') h.click('focus-action-1');
+    if (method === 'click') h.click('focus-action-2');
     else h.view.renderActions().events.on_key_down({ key: 't' }, h.cx);
     assert.deepEqual(h.view.actionEntries(), ['New Tab', 'Move left', 'Move', 'Move right', 'Close']);
     assert.deepEqual(h.state.closed, []);
@@ -1600,7 +1822,7 @@ test('Cell Replace opens the existing picker with a pinned target, by shortcut o
     h.state.focused = { terminal: 't2' };
     const key = value => h.view.renderActions().events.on_key_down({ key: value }, h.cx);
     if (method === 'key') { key('c'); key('p'); }
-    else { h.click('focus-action-2'); h.click('focus-action-0'); }
+    else { h.click('focus-action-3'); h.click('focus-action-0'); }
     assert.deepEqual(h.state.closed, ['dialog']);
     assert.equal(h.state.overlays.at(-1).props.role, 'picker');
     assert.equal(h.state.overlays.at(-1).props.cell, id);

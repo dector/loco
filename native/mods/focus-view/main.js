@@ -5,7 +5,7 @@ import { appHome } from "herdr";
 import { foldLabelSvg } from "./fold-label.js";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { theme, settings, props, layout, layouts, spaces, panes, terminals, agents, run, shared, setShared, openOverlay, closeOverlay, checking, focused, terminalRows, nextCommand, window as appWindow } from "herdr";
-import { MOD, ROOT, MAX_CELLS, PANEL_RADIUS, ACTIVE_BORDER, normalizeLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, catalog, directionalCell, restorePanelVisibility, panelTabs, activeTab, addTab, switchTab, removeTab, attentionQueue, titleSide, moveCell, moveTab, moveTabToCell, isFolded, foldAxis, toggleFoldCell } from "./model.js";
+import { MOD, ROOT, MAX_CELLS, PANEL_RADIUS, ACTIVE_BORDER, normalizeLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, catalog, directionalCell, restorePanelVisibility, panelTabs, activeTab, addTab, switchTab, removeTab, attentionQueue, titleSide, moveCell, swapCells, relocateCell, mergeCells, moveTab, moveTabToCell, isFolded, foldAxis, toggleFoldCell } from "./model.js";
 
 // Native GPUI only. Existing sessions are never moved, killed, or relabelled.
 // New Terminal explicitly creates a source tab in the cell's project.
@@ -20,6 +20,7 @@ const ACTIONS_FOCUS_KEY = "focus-view.actions-focus";
 const ZOOM_KEY = "focus-view.panel-zoom";
 const ATTENTION_KEY = "focus-view.attention-served";
 const ACTIONS = {
+  Overview: { key: "o", icon: "columns-2-plus-right" },
   Tabs: { key: "t", icon: "chevron-right", menu: "tabs" },
   Cell: { key: "c", icon: "chevron-right", menu: "cell" },
   "New Tab": { key: "n", icon: "plus" },
@@ -119,6 +120,12 @@ export default class FocusView extends View {
       setShared(ACTIONS_FOCUS_KEY, null);
       this.setActionMenu(null, cx);
       cx.timer.after(0, () => this.focusActions());
+    }
+    if (this.options().role === "layout-overview") {
+      this.overviewSelected = this.options().cell ?? cells(this.current())[0]?.id;
+      this.overviewMode = "swap";
+      this.overviewUndo = [];
+      cx.timer.after(0, () => this.handle.focus());
     }
     if (this.options().role === "rename") {
       const cell = findCell(this.current(), this.options().cell);
@@ -887,7 +894,7 @@ export default class FocusView extends View {
   }
   actionEntries() {
     // Attention always leads; Exit always ends the root list.
-    return (this.actionMenu === "tabs" ? ["New Tab", "Move left", "Move", "Move right", "Close"] : this.actionMenu === "cell" ? ["Replace", "Rename", "Move"] : [`Focus on next (${this.pendingAttention().length})`, "Tabs", "Cell", "Exit"])
+    return (this.actionMenu === "tabs" ? ["New Tab", "Move left", "Move", "Move right", "Close"] : this.actionMenu === "cell" ? ["Replace", "Rename", "Move"] : [`Focus on next (${this.pendingAttention().length})`, "Overview", "Tabs", "Cell", "Exit"])
       .filter(label => label.toLowerCase().includes(this.filter.toLowerCase()));
   }
   chooseAction(label, cx) {
@@ -896,6 +903,10 @@ export default class FocusView extends View {
       this.movedCell = null;
       this.close();
       run(`${MOD}.focus-attention`);
+    } else if (label === "Overview") {
+      const cell = this.activeCell() ?? findCell(this.current(), this.options().cell);
+      this.close();
+      openOverlay({ mod: MOD, kind: "window", props: { role: "layout-overview", cell: cell?.id }, width: 1100, height: 760 });
     } else if (label === "Move" && this.actionMenu === "tabs") {
       const cell = findCell(this.current(), this.options().cell) ?? this.activeCell() ?? findCell(this.current(), shared(CELL_KEY));
       if (!cell) return;
@@ -1123,6 +1134,123 @@ export default class FocusView extends View {
         .child(this.movingCell ? "Shift+h/j/k/l move · Enter/Esc back to Cell" : this.searching ? "Type to filter · Esc navigation" : `j/k navigate · / search · Enter select · Esc ${this.actionMenu ? "back" : "close"}`)))
       .when(this.actionMenu === "tabs", node => node.child(this.renderTabMap()));
   }
+  overviewChange(transform, cx, selected = this.overviewSelected) {
+    const before = this.current();
+    let next;
+    this.change(tree => { next = transform(tree); return next; }, cx);
+    if (!this.error && JSON.stringify(next) !== JSON.stringify(before)) {
+      // Host commands are queued; layout() still contains the old snapshot here.
+      this.overviewUndo.push({ before, after: JSON.stringify(next), selected: this.overviewSelected });
+      this.overviewSelected = selected;
+      this.movedCell = selected;
+      setShared(CELL_KEY, selected);
+    }
+    this.overviewArmed = false;
+    this.overviewDrag = null;
+    this.handle.focus();
+  }
+  overviewDrop(source, target, cx) {
+    if (!source || source === target) return;
+    const mode = this.overviewMode;
+    this.overviewChange(tree => mode === "merge" ? mergeCells(tree, source, target)
+      : mode === "swap" ? swapCells(tree, source, target)
+      : relocateCell(tree, source, target, mode), cx, mode === "merge" ? target : source);
+  }
+  undoOverview(cx) {
+    const entry = this.overviewUndo.at(-1);
+    if (!entry) return;
+    if (JSON.stringify(this.current()) !== entry.after) {
+      this.error = "The layout changed outside Overview. Undo is no longer safe; make a new edit first.";
+      cx.notify();
+      return;
+    }
+    this.change(() => entry.before, cx);
+    if (!this.error) {
+      this.overviewUndo.pop();
+      this.overviewSelected = entry.selected;
+      this.movedCell = entry.selected;
+      setShared(CELL_KEY, entry.selected);
+    }
+    this.handle.focus();
+  }
+  renderLayoutOverview() {
+    const t = this.colors();
+    const tree = this.current();
+    const entries = cells(tree);
+    if (!findCell(tree, this.overviewSelected)) this.overviewSelected = entries[0].id;
+    const names = new Map(entries.map((cell, index) => [cell.id, `Tile ${index + 1}`]));
+    let groups = 0;
+    const renderNode = (node, path = "Board") => {
+      const cell = findCell(tree, node.id);
+      if (cell) {
+        const header = cell.children.find(child => child.content?.props?.role === "cell").content.props;
+        const selected = cell.id === this.overviewSelected;
+        const target = this.overviewHover === cell.id && !!this.overviewDrag && this.overviewDrag !== cell.id;
+        return v_flex().id(`focus-overview-tile-${cell.id}`).flex_1().min_w(135).min_h(100).p(10).gap(5).rounded(5)
+          .border_1().border_color(selected || target ? t.accent : t.muted).bg(target ? t.selected : selected ? t.hover : t.surface)
+          .cursor_pointer().tooltip(`${path} / ${names.get(cell.id)} · Drag onto another tile, or select and choose a destination`)
+          .on_hover((hovered, cx) => { this.overviewHover = hovered ? cell.id : null; cx.notify(); })
+          .on_mouse_down("left", (_event, cx) => {
+            this.overviewDrag = cell.id;
+            if (!this.overviewArmed) this.overviewSelected = cell.id;
+            this.handle.focus(); cx.stop_propagation(); cx.notify();
+          })
+          .on_mouse_up("left", (_event, cx) => {
+            const source = this.overviewDrag;
+            this.overviewDrag = null;
+            if (source && source !== cell.id) this.overviewDrop(source, cell.id, cx);
+            else if (this.overviewArmed && this.overviewSelected !== cell.id) this.overviewDrop(this.overviewSelected, cell.id, cx);
+            else { this.overviewSelected = cell.id; cx.notify(); }
+            cx.stop_propagation();
+          })
+          .child(div().font_semibold().child(`${names.get(cell.id)}${selected ? " · Selected" : ""}${isFolded(cell) ? " · Folded" : ""}`))
+          .when(!!header.name, el => el.child(div().text_size(12).child(header.name)))
+          .children(panelTabs(cell).map((tab, index) => div().text_size(11).text_color(index === activeTab(cell) ? t.foreground : t.muted)
+            .child(`${index === activeTab(cell) ? "●" : "○"} ${tab ? `${tab.spaceName} / ${tab.tabName} · ${tab.terminal}` : "Empty tab"}`)));
+      }
+      const label = node.id === "fv-board" ? "Board" : `Group ${++groups}`;
+      const axis = node.type === "row" ? "side by side →" : "stacked ↓";
+      return v_flex().id(`focus-overview-group-${node.id}`).flex_1().min_w(0).p(8).gap(8).rounded(5)
+        .border_1().border_color(t.muted).bg(t.popover)
+        .child(div().text_size(10).text_color(t.muted).child(`${label} · ${axis} · ${node.children.length} children`))
+        .child((node.type === "row" ? h_flex() : v_flex()).flex_1().gap(8)
+          .children(node.children.map(child => renderNode(child, `${path} / ${label}`))));
+    };
+    const modeLabels = [["swap", "Swap"], ["left", "Insert left"], ["right", "Insert right"], ["up", "Insert above"], ["down", "Insert below"], ["merge", "Merge as tabs"]];
+    return this.dialog("Overview", "Nested borders show exactly what belongs inside each subdivision. Edits apply immediately; source terminals keep running.")
+      .on_key_down((event, cx) => {
+        if (event.key === "escape") {
+          if (this.overviewArmed || this.overviewDrag) { this.overviewArmed = false; this.overviewDrag = null; cx.notify(); }
+          else this.close();
+        } else if (event.key === "z" && event.modifiers?.control) this.undoOverview(cx);
+        else if (["left", "right", "up", "down"].includes(event.key)) {
+          this.overviewChange(layout => moveCell(layout, this.overviewSelected, event.key), cx);
+        } else return;
+        cx.stop_propagation();
+      })
+      .on_mouse_up("left", (_event, cx) => { this.overviewDrag = null; cx.notify(); })
+      .child(h_flex().items_center().gap(8)
+        .child(div().flex_1().child(`${entries.length} / ${MAX_CELLS} tiles · ${names.get(this.overviewSelected)} selected`))
+        .child(this.button("focus-overview-undo", "Undo · Ctrl+Z", (_event, cx) => this.undoOverview(cx), this.overviewUndo.length > 0)))
+      .child(h_flex().gap(6).children(modeLabels.map(([mode, label]) => this.button(`focus-overview-mode-${mode}`, label, (_event, cx) => {
+        this.overviewMode = mode; this.overviewArmed = false; cx.notify();
+      }, true, this.overviewMode === mode))))
+      .child(h_flex().gap(6).items_center()
+        .child(this.button("focus-overview-destination", this.overviewArmed ? "Cancel destination" : "Choose destination…", (_event, cx) => {
+          this.overviewArmed = !this.overviewArmed; cx.notify();
+        }, entries.length > 1, this.overviewArmed))
+        .child(div().text_size(11).text_color(t.muted).child(this.overviewArmed ? "Click a target tile to apply the selected operation." : "Drag a tile onto another to apply the selected operation.")))
+      .child(div().flex_1().min_h(0).overflow_scroll().child(renderNode(tree.children[1])))
+      .child(h_flex().items_center().gap(6)
+        .child(div().text_size(11).child("Swap selected with neighbor:"))
+        .children(["left", "up", "down", "right"].map(direction => this.button(`focus-overview-nudge-${direction}`, direction, (_event, cx) => {
+          this.overviewChange(layout => moveCell(layout, this.overviewSelected, direction), cx);
+        }, entries.length > 1))))
+      .child(div().text_size(11).text_color(t.muted).child(this.overviewMode === "merge"
+        ? "Merge appends all source tabs to the target, then removes the source tile and collapses its subdivision. Undo restores it."
+        : "Insert moves the whole tile beside the target; Swap keeps subdivision shapes and slot sizes. Arrow keys swap with neighbors."))
+      .child(this.errorLine());
+  }
   renderGrid() {
     const t = this.colors();
     const dimension = (label, field) => h_flex().items_center().gap(8)
@@ -1147,6 +1275,7 @@ export default class FocusView extends View {
       case "empty": return this.renderEmpty();
       case "picker": return this.renderPicker();
       case "actions": return this.renderActions();
+      case "layout-overview": return this.renderLayoutOverview();
       case "grid": return this.renderGrid();
       case "cell-menu": return this.renderCellMenu();
       case "rename": return this.renderRename();
