@@ -1,7 +1,7 @@
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { theme, settings, props, layout, layouts, spaces, panes, terminals, agents, run, shared, setShared, openOverlay, closeOverlay, checking, focused, terminalRows, nextCommand, window as appWindow } from "herdr";
-import { MOD, ROOT, MAX_CELLS, PANEL_RADIUS, ACTIVE_BORDER, normalizeLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, catalog, directionalCell, restorePanelVisibility, panelTabs, activeTab, addTab, switchTab, removeTab, attentionQueue, titleSide, moveCell, moveTab, moveTabToCell } from "./model.js";
+import { MOD, ROOT, MAX_CELLS, PANEL_RADIUS, ACTIVE_BORDER, normalizeLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, renameTab, tabName, reshape, addCell, catalog, directionalCell, restorePanelVisibility, panelTabs, activeTab, addTab, switchTab, removeTab, attentionQueue, titleSide, moveCell, moveTab, moveTabToCell } from "./model.js";
 
 // Native GPUI only. Existing sessions are never moved, killed, or relabelled.
 // New Terminal explicitly creates a source tab in the cell's project.
@@ -17,6 +17,7 @@ const ACTIONS = {
   Tabs: { key: "t", icon: "chevron-right", menu: "tabs" },
   Cell: { key: "c", icon: "chevron-right", menu: "cell" },
   "New Tab": { key: "n", icon: "plus" },
+  Rename: { key: "r", icon: "crosshair" },
   "Move left": { key: "<", icon: "crosshair" },
   "Move right": { key: ">", icon: "crosshair" },
   Close: { key: "x", icon: "x" },
@@ -486,7 +487,7 @@ export default class FocusView extends View {
     const sourceTab = sourceSpace?.tabs.find(tab => tab.id === tabId);
     const header = cell?.children.find(child => child.content?.props?.role === "cell");
     const sourceTitle = selected ? `${sourceSpace?.name ?? selected.spaceName} / ${sourceTab?.name ?? selected.tabName} · ${selected.terminal}${live ? "" : " · unavailable"}` : "Empty cell";
-    const title = header?.content.props.name || sourceTitle;
+    const title = header?.content.props.name || (cell && tabName(cell)) || sourceTitle;
     const active = cell && this.activeCell()?.id === cell.id;
     const status = this.terminalStatus(selected?.terminal);
     const background = t.background;
@@ -497,6 +498,7 @@ export default class FocusView extends View {
         .text_color(active ? ACTIVE_BORDER.color : t.foreground).opacity(active ? 1 : 0.55)
         .cursor_pointer().on_mouse_down("left", (_event, cx) => cx.stop_propagation())
         .on_click(() => this.cycleTab(index - activeTab(cell), p.cell))
+        .tooltip(tabName(cell, index) || _tab?.tabName || `Tab ${index + 1}`)
         .child(index === activeTab(cell) ? "●" : "○")));
     const titleGroup = h_flex().id("focus-cell-title-wrap").min_w(0).px(6)
       .child(h_flex().id("focus-cell-title-cluster").min_w(0).items_center().gap(6)
@@ -836,7 +838,7 @@ export default class FocusView extends View {
   }
   actionEntries() {
     // Attention always leads; Exit always ends the root list.
-    return (this.actionMenu === "tabs" ? ["New Tab", "Move left", "Move", "Move right", "Close"] : this.actionMenu === "cell" ? ["Replace", "Move"] : [`Focus on next (${this.pendingAttention().length})`, "Tabs", "Cell", "Exit"])
+    return (this.actionMenu === "tabs" ? ["New Tab", "Rename", "Move left", "Move", "Move right", "Close"] : this.actionMenu === "cell" ? ["Replace", "Move"] : [`Focus on next (${this.pendingAttention().length})`, "Tabs", "Cell", "Exit"])
       .filter(label => label.toLowerCase().includes(this.filter.toLowerCase()));
   }
   chooseAction(label, cx) {
@@ -874,6 +876,15 @@ export default class FocusView extends View {
       this.change(tree => moveTab(tree, cell.id, label === "Move left" ? -1 : 1), cx);
       this.handle.focus();
     }
+    else if (label === "Rename") {
+      const cell = findCell(this.current(), this.options().cell) ?? this.activeCell() ?? findCell(this.current(), shared(CELL_KEY));
+      if (!cell) return;
+      this.renameTabCell = cell.id;
+      this.input = InputState.new({ placeholder: "Tab name", value: tabName(cell) ?? "" });
+      this.input.on("submit", (_event, cx) => this.saveTabName(cx));
+      this.input.focus();
+      cx?.notify();
+    }
     else if (label === "Close") {
       const cell = findCell(this.current(), this.options().cell) ?? this.activeCell() ?? findCell(this.current(), shared(CELL_KEY));
       if (!cell) return;
@@ -894,6 +905,30 @@ export default class FocusView extends View {
         this.picker(cell.id);
       }
     }
+  }
+  backFromTabRename(cx) {
+    this.renameTabCell = null;
+    this.setActionMenu("tabs", cx);
+  }
+  saveTabName(cx) {
+    this.change(tree => renameTab(tree, this.renameTabCell, this.input.value()), cx);
+    if (!this.error) this.backFromTabRename(cx);
+  }
+  renderTabRename() {
+    const t = this.colors();
+    return this.dialog("Rename tab", "Only changes this Focus View tab. Leave blank to use its default name.")
+      .on_key_down((event, cx) => {
+        if (event.key === "escape") this.backFromTabRename(cx);
+        else if (event.key === "enter") this.saveTabName(cx);
+        else return;
+        cx.stop_propagation();
+      })
+      .child(h_flex().h(36).px(10).items_center().bg(t.input).rounded(6).border_1().border_color(t.accent)
+        .child(Input.new(this.input).flex_1().h_full().text_size(12).text_color(t.foreground)))
+      .child(this.errorLine())
+      .child(h_flex().gap(8)
+        .child(this.button("focus-tab-rename-cancel", "Cancel", (_event, cx) => this.backFromTabRename(cx)))
+        .child(this.button("focus-tab-rename-save", "Save", (_event, cx) => this.saveTabName(cx), true, true)));
   }
   renderMoveTab() {
     const destinations = cells(this.current()).filter(cell => cell.id !== this.moveTabSource);
@@ -928,7 +963,7 @@ export default class FocusView extends View {
           const name = cell.children.find(child => child.content?.props?.role === "cell")?.content.props.name;
           const tab = selection(cell);
           const number = cells(this.current()).findIndex(item => item.id === cell.id) + 1;
-          return this.button(`focus-move-tab-${cell.id}`, `Cell ${number} · ${name || tab?.tabName || "Empty"}`, (_event, cx) => choose(cell, cx), true, index === this.at);
+          return this.button(`focus-move-tab-${cell.id}`, `Cell ${number} · ${name || tabName(cell) || tab?.tabName || "Empty"}`, (_event, cx) => choose(cell, cx), true, index === this.at);
         })))
       .child(this.button("focus-move-tab-cancel", "Cancel", (_event, cx) => back(cx)))
       .child(this.errorLine());
@@ -972,9 +1007,10 @@ export default class FocusView extends View {
           .size(Math.max(2, Math.min(24, Math.floor(324 / tabs.length) - 6))).rounded(2)
           .border_1().border_color(index === active ? t.accent : t.muted)
           .bg(index === active ? t.accent : t.popover)
-          .tooltip(`Tab ${index + 1}${index === active ? " (current)" : ""}`))));
+          .tooltip(`Tab ${index + 1}${index === active ? " (current)" : ""}${tabName(cell, index) ? ` · ${tabName(cell, index)}` : ""}`))));
   }
   renderActions() {
+    if (this.renameTabCell) return this.renderTabRename();
     if (this.moveTabSource) return this.renderMoveTab();
     if (this.closeTabCell) return this.renderCloseTab();
     const t = this.colors();

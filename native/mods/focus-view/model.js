@@ -57,6 +57,7 @@ function cellHeader(cell) {
 export function selection(cell) { return cellHeader(cell)?.content.props.selection ?? null; }
 // Legacy cells are a single implicit tab; only tab operations persist tab metadata.
 export function panelTabs(cell) { return cellHeader(cell)?.content.props.tabs ?? [selection(cell)]; }
+export function tabName(cell, index = activeTab(cell)) { return cellHeader(cell)?.content.props.tabNames?.[index] ?? null; }
 export function activeTab(cell) { return cellHeader(cell)?.content.props.activeTab ?? 0; }
 // The picker may replace its current tab, but inactive tabs remain reserved.
 export function usedTerminals(layout, replacingCellId) {
@@ -64,6 +65,7 @@ export function usedTerminals(layout, replacingCellId) {
     value && !(cell.id === replacingCellId && index === activeTab(cell))).map(value => value.terminal)));
 }
 function validateTabs(props, fail) {
+  if (Object.hasOwn(props, 'tabNames') && (!Array.isArray(props.tabNames) || props.tabNames.length !== (props.tabs?.length ?? 1) || Array.from(props.tabNames).some(name => name !== null && (typeof name !== 'string' || !name.trim() || name !== name.trim())))) fail('invalid tab names');
   const hasTabs = Object.hasOwn(props, 'tabs');
   if (hasTabs !== Object.hasOwn(props, 'activeTab')) fail('tabs and activeTab must appear together');
   if (!hasTabs) return [normalizeSelection(props.selection)];
@@ -147,7 +149,7 @@ export function normalizeLayout(layout) {
   // Validate authored tab data before JSON cloning can turn holes/undefined into null.
   for (const cell of cells(layout)) {
     const props = cellHeader(cell)?.content.props;
-    if (props && (Object.hasOwn(props, 'tabs') || Object.hasOwn(props, 'activeTab'))) {
+    if (props && (Object.hasOwn(props, 'tabs') || Object.hasOwn(props, 'activeTab') || Object.hasOwn(props, 'tabNames'))) {
       validateTabs(props, message => { throw new Error(`Invalid focus layout: ${message}`); });
     }
   }
@@ -176,10 +178,12 @@ export function normalizeLayout(layout) {
       validateTabs(header.content.props, message => { throw new Error(`Invalid focus layout: ${message}`); });
       const props = header.content.props;
       if (props.tabs?.length > 1) {
+        props.tabNames?.splice(props.activeTab, 1);
         props.tabs.splice(props.activeTab, 1);
         props.activeTab = Math.max(0, props.activeTab - 1);
         props.selection = props.tabs[props.activeTab];
       } else {
+        delete props.tabNames;
         props.selection = null;
         if (props.tabs) props.tabs[0] = null;
       }
@@ -315,6 +319,7 @@ export function addTab(layout, id, value = null) {
   const result = editable(layout, id);
   const cell = findCell(result, id);
   const props = cellHeader(cell).content.props;
+  if (props.tabNames) props.tabNames.push(null);
   props.tabs = [...panelTabs(cell), normalizeSelection(value)];
   props.activeTab = props.tabs.length - 1;
   setActiveSelection(cell, props.tabs[props.activeTab]);
@@ -340,6 +345,10 @@ export function moveTab(layout, id, delta) {
   if (tabs.length > 1) {
     const from = activeTab(cell);
     const to = ((from + delta % tabs.length) % tabs.length + tabs.length) % tabs.length;
+    if (props.tabNames) {
+      const [name] = props.tabNames.splice(from, 1);
+      props.tabNames.splice(to, 0, name);
+    }
     const [tab] = props.tabs.splice(from, 1);
     props.tabs.splice(to, 0, tab);
     props.activeTab = to;
@@ -356,13 +365,19 @@ export function moveTabToCell(layout, id, destinationId) {
   if (id === destinationId) return finish(result);
   const tab = panelTabs(source)[activeTab(source)];
   const sourceProps = cellHeader(source).content.props;
-  if (panelTabs(source).length === 1) setActiveSelection(source, null);
+  const name = tabName(source);
+  if (panelTabs(source).length === 1) {
+    delete sourceProps.tabNames;
+    setActiveSelection(source, null);
+  }
   else {
+    sourceProps.tabNames?.splice(activeTab(source), 1);
     sourceProps.tabs.splice(activeTab(source), 1);
     sourceProps.activeTab = Math.max(0, sourceProps.activeTab - 1);
     setActiveSelection(source, sourceProps.tabs[sourceProps.activeTab]);
   }
   const props = cellHeader(destination).content.props;
+  if (props.tabNames || name) props.tabNames = [...(props.tabNames ?? panelTabs(destination).map(() => null)), name];
   props.tabs = [...panelTabs(destination), tab];
   props.activeTab = props.tabs.length - 1;
   setActiveSelection(destination, tab);
@@ -372,12 +387,26 @@ export function removeTab(layout, id) {
   const result = editable(layout, id);
   const cell = findCell(result, id);
   const props = cellHeader(cell).content.props;
-  if (panelTabs(cell).length === 1) setActiveSelection(cell, null);
-  else {
+  if (panelTabs(cell).length === 1) {
+    delete props.tabNames;
+    setActiveSelection(cell, null);
+  } else {
+    props.tabNames?.splice(props.activeTab, 1);
     props.tabs.splice(props.activeTab, 1);
     props.activeTab = Math.max(0, props.activeTab - 1);
     setActiveSelection(cell, props.tabs[props.activeTab]);
   }
+  return finish(result);
+}
+// Parallel local names also represent empty tabs without changing source selections.
+export function renameTab(layout, id, name) {
+  const result = editable(layout, id);
+  if (typeof name !== 'string') throw new Error('Tab name must be a string');
+  const cell = findCell(result, id);
+  const props = cellHeader(cell).content.props;
+  props.tabNames ??= panelTabs(cell).map(() => null);
+  props.tabNames[activeTab(cell)] = name.trim() || null;
+  if (props.tabNames.every(name => name === null)) delete props.tabNames;
   return finish(result);
 }
 // Names belong only to this focus cell, never to its source tab or terminal.

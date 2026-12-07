@@ -1,9 +1,34 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { MOD, ROOT, MAX_CELLS, newCell, createLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, assertFocus, normalizeLayout, catalog, panelTabs, activeTab, addTab, switchTab, moveTab, moveTabToCell, removeTab, usedTerminals } from '../native/mods/focus-view/model.js';
+import { MOD, ROOT, MAX_CELLS, newCell, createLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, renameTab, tabName, reshape, addCell, assertFocus, normalizeLayout, catalog, panelTabs, activeTab, addTab, switchTab, moveTab, moveTabToCell, removeTab, usedTerminals } from '../native/mods/focus-view/model.js';
 
 const chosen = n => ({ terminal: `machine/t${n}`, tabId: `tab${n}`, tabName: `Work ${n}`, spaceName: 'Project', machine: 'machine' });
+test('local tab names survive empty slots, moves, transfers, removals and repair', () => {
+  let tree = createLayout(2, 1, [chosen(1)]);
+  const [id, destination] = cells(tree).map(cell => cell.id);
+  tree = renameTab(freeze(tree), id, ' First ');
+  tree = renameTab(addTab(tree, id), id, 'Empty');
+  tree = renameTab(addTab(tree, id, chosen(2)), id, 'Second');
+  const names = layout => panelTabs(findCell(layout, id)).map((_, index) => tabName(findCell(layout, id), index));
+  assert.deepEqual(names(normalizeLayout(tree)), ['First', 'Empty', 'Second']);
+  tree = moveTab(freeze(tree), id, 1);
+  assert.deepEqual(names(tree), ['Second', 'First', 'Empty']);
+  tree = switchTab(tree, id, -1);
+  tree = moveTabToCell(freeze(tree), id, destination);
+  assert.equal(tabName(findCell(tree, destination)), 'Empty');
+  assert.equal(selection(findCell(tree, destination)), null);
+  assert.deepEqual(names(tree), ['Second', 'First']);
+  tree = removeTab(tree, id);
+  assert.deepEqual(names(tree), ['Second']);
+  const closed = structuredClone(tree);
+  findCell(closed, id).children.shift();
+  assert.equal(tabName(findCell(normalizeLayout(closed), id)), null);
+  assert.equal(tabName(findCell(removeTab(tree, id), id)), null);
+  assert.equal(tabName(findCell(renameTab(tree, id, '  '), id)), null);
+  assert.throws(() => renameTab(tree, id, null), /string/);
+});
+
 test('moving tabs preserves legacy singles, empty slots, and immutable input', () => {
   const legacy = createLayout(1, 1, [chosen(1)]);
   const id = cells(legacy)[0].id;
