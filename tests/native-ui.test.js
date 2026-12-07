@@ -4,6 +4,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as model from '../native/mods/focus-view/model.js';
+import { createHash } from 'node:crypto';
+import { foldLabelSvg } from '../native/mods/focus-view/fold-label.js';
 
 function element() {
   const node = { children: [], events: {}, styles: {}, id: null };
@@ -27,6 +29,82 @@ function byId(tree, id) {
   for (const child of tree._node?.children || []) { const match = byId(child, id); if (match) return match; }
   return null;
 }
+test('focusing folded cells preserves folding and sizing without rewriting the layout', () => {
+  for (const selected of [select(1), null]) {
+    const tree = model.createLayout(2, 1, [selected]);
+    const id = model.cells(tree)[0].id;
+    const folded = model.toggleFoldCell(tree, id);
+    const h = harness('cell', folded);
+    h.view.focusCell(id);
+    assert.deepEqual(h.state.tree, folded);
+    assert.equal(model.isFolded(model.findCell(h.state.tree, id)), true);
+    assert.equal(h.state.shared.get('focus-view.active-cell'), id);
+    assert.equal(h.state.calls.some(call => call.command === 'layout.set'), false);
+    if (selected) assert.ok(h.state.calls.some(call => call.command === 'pane.focus' && call.args.terminal === 't1'));
+    else assert.equal(h.state.shared.get('focus-view.empty-focus').cell, id);
+  }
+});
+
+test('folded vertical labels write a rotated outline asset and render it when ready', async () => {
+  const tree = model.createLayout(2, 1, [select(1)]);
+  const id = model.cells(tree)[0].id;
+  const h = harness('cell', model.toggleFoldCell(tree, id));
+  h.view.renderCell();
+  h.state.deferred.splice(0).forEach(callback => callback());
+  for (const task of h.state.tasks.splice(0)) await task();
+  assert.equal(h.state.labelWrites.length, 1);
+  assert.match(h.state.labelWrites[0].source, /rotate\(90\)/);
+  assert.match(h.state.labelWrites[0].source, /<path /);
+  const name = byId(h.view.renderCell(), 'focus-cell-folded-name');
+  assert.ok(name._node.children[0]._node.asset.endsWith('.svg'));
+  h.view.renderCell();
+  assert.equal(h.state.deferred.length, 0, 'unchanged names do not rewrite assets');
+});
+
+test('toolbar upgrades already-folded layouts to full-height narrow strips', () => {
+  const tree = model.createLayout(2, 1);
+  const id = model.cells(tree)[0].id;
+  const legacy = model.toggleFoldCell(tree, id);
+  const cell = model.findCell(legacy, id);
+  cell.size = { px: 140 }; cell.min = 140; cell.max = 140;
+  cell.children[1].size = { px: 22 };
+  delete cell.children[1].content.props.folded.axis;
+  const h = harness('toolbar', legacy);
+  h.view.syncFocusBorder();
+  const updated = model.findCell(h.state.tree, id);
+  assert.equal(updated.size.px, 26);
+  assert.equal(updated.children[1].size, undefined);
+  assert.equal(model.isFolded(updated), true);
+});
+
+test('folded column cells keep a horizontal name in their thin horizontal strip', () => {
+  let tree = model.createLayout(1, 1);
+  const id = model.cells(tree)[0].id;
+  tree = model.renameCell(model.splitCell(tree, id, 'down'), id, 'Build');
+  const h = harness('cell', model.toggleFoldCell(tree, id));
+  assert.deepEqual(byId(h.view.renderCell(), 'focus-cell-folded-name')._node.children, ['Build']);
+});
+
+test('folded cells show their name and expand without losing their terminal', () => {
+  let tree = model.createLayout(2, 1, [select(1)]);
+  const id = model.cells(tree)[0].id;
+  tree = model.renameCell(tree, id, 'Build');
+  const h = harness('cell', tree);
+  h.view.headerHovered = true;
+  byId(h.view.renderCell(), 'focus-fold')._node.events.on_click({}, h.cx);
+  assert.equal(model.findCell(h.state.tree, id).children[0].hidden, true);
+  const bar = h.view.renderCell();
+  const label = h.view.loadFoldLabel('Build');
+  assert.match(label.source, /rotate\(90\)/);
+  label.ready = true;
+  const rendered = byId(h.view.renderCell(), 'focus-cell-folded-name');
+  assert.equal(rendered._node.children[0]._node.asset, label.path);
+  assert.equal(rendered._node.children[0]._node.styles.w, 18);
+  assert.equal(byId(bar, 'focus-cell-controls'), null);
+  bar._node.events.on_click({}, h.cx);
+  assert.deepEqual(h.state.tree, tree);
+});
+
 const select = n => ({ terminal: `t${n}`, tabId: `tab${n}`, tabName: `Tab ${n}`, spaceName: 'Project', machine: null });
 function harness(role, tree = model.createLayout(), overrides = {}) {
   const state = {
@@ -47,6 +125,8 @@ function harness(role, tree = model.createLayout(), overrides = {}) {
   }
   const input = { handlers: {}, text: '', on(name, callback) { this.handlers[name] = callback; }, value() { return this.text; }, focus() { state.inputFocused = true; if (runtime) runtime.keyboard = `${state.props.overlay}:input`; }, blur() { state.inputBlurred = true; } };
   const imports = {
+    createHash, foldLabelSvg, appHome: () => '/fixture',
+    mkdir: async () => {}, writeFile: async (path, source) => { (state.labelWrites ??= []).push({ path, source }); },
     View: class {}, div: element, svg: path => { const el = element(); el._node.asset = path; return el; }, h_flex: element, v_flex: element,
     Input: { new: element }, InputState: { new: options => { input.text = options?.value ?? ''; return input; } },
     nextCommand: () => new Promise(resolve => state.commandWaiters.push(resolve)),
@@ -609,7 +689,7 @@ test('title side follows weighted horizontal position, including nested splits',
     ]);
     const opposite = byId(hovered, `focus-footer-${side === 'left' ? 'right' : 'left'}`);
     assert.deepEqual(byId(opposite, 'focus-cell-source-controls')._node.children.map(child => child._node.id), [
-      'focus-cell-title-wrap', 'focus-replace', 'focus-cell-menu',
+      'focus-cell-title-wrap', 'focus-replace', 'focus-fold', 'focus-cell-menu',
     ]);
     assert.equal(byId(opposite, 'focus-tab-indicators'), null);
     assert.ok(byId(byId(hovered, 'focus-footer-center'), 'focus-status-spinner'));

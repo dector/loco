@@ -27,6 +27,9 @@ class InstallerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         mod = self.home / "mods/focus-view"
         self.assertTrue((mod / "main.js").exists())
+        self.assertTrue((mod / "fold-label.js").exists())
+        self.assertTrue((mod / "fonts/outlines.js").exists())
+        self.assertTrue((mod / "fonts/LICENSE").exists())
         layout = json.loads((self.home / "layouts/focus-view.json").read_text())
         self.assertEqual(layout["id"], "herdr-focus-root")
         for row in layout["children"][1]["children"]:

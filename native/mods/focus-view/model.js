@@ -9,14 +9,21 @@ const clone = value => JSON.parse(JSON.stringify(value));
 const uid = kind => `fv-${kind}-${Date.now().toString(36)}-${sequence++}`;
 const border = () => ({ width: 1, color: 'border' });
 const sizing = ['size', 'min', 'max'];
+// Compact fold constraints are presentation only; slot edits use saved sizing.
+function authoredSize(node) { return isFolded(node) ? cellHeader(node).content.props.folded : node; }
 function transferSize(from, to) {
+  const destination = to;
+  from = authoredSize(from);
+  to = authoredSize(to);
   const values = Object.fromEntries(sizing.filter(key => Object.hasOwn(from, key)).map(key => [key, clone(from[key])]));
   for (const key of sizing) delete to[key];
-  return Object.assign(to, values);
+  Object.assign(to, values);
+  return destination;
 }
 function neutralSize(node) {
-  for (const key of sizing) delete node[key];
-  node.size = { weight: 1 };
+  const target = authoredSize(node);
+  for (const key of sizing) delete target[key];
+  target.size = { weight: 1 };
   return node;
 }
 function normalizeSelection(value) {
@@ -116,7 +123,7 @@ export function assertFocus(layout) {
       if (inCell || node.children?.length !== 2) fail('malformed cell');
       count++;
       const [body, header] = node.children;
-      if (header.type !== 'block' || header.size?.px !== 22 || header.content?.mod !== MOD || header.content?.props?.role !== 'cell' || header.content.props.cell !== node.id || !Object.hasOwn(header.content.props, 'selection')) fail('malformed cell header');
+      if (header.type !== 'block' || !(header.size?.px === 22 || (isFolded(node) && !Object.hasOwn(header, 'size'))) || header.content?.mod !== MOD || header.content?.props?.role !== 'cell' || header.content.props.cell !== node.id || !Object.hasOwn(header.content.props, 'selection')) fail('malformed cell header');
       if (Object.hasOwn(header.content.props, 'name') && (typeof header.content.props.name !== 'string' || !header.content.props.name.trim() || header.content.props.name !== header.content.props.name.trim())) fail('invalid cell name');
       for (const tab of validateTabs(header.content.props, fail)) {
         if (!tab) continue;
@@ -190,7 +197,7 @@ export function normalizeLayout(layout) {
       cell.children.reverse();
     }
   }
-  return assertFocus(result);
+  return finish(result);
 }
 // Migration only: restore boards hidden by the pre-overlay zoom implementation.
 export function restorePanelVisibility(layout, visibility) {
@@ -251,10 +258,16 @@ function cellBoxes(layout) {
       return;
     }
     const children = (node.children || []).filter(child => !child.hidden);
-    const total = children.reduce((sum, child) => sum + (child.size?.weight ?? child.size?.px ?? 1), 0);
+    // A compact pixel strip must not count as 26 weight units. Without screen
+    // measurements, retain the authored geometry for predictable navigation.
+    const extent = child => {
+      const size = authoredSize(child).size;
+      return size?.weight ?? size?.px ?? 1;
+    };
+    const total = children.reduce((sum, child) => sum + extent(child), 0);
     let offset = 0;
     for (const child of children) {
-      const share = (child.size?.weight ?? child.size?.px ?? 1) / total;
+      const share = extent(child) / total;
       if (node.type === 'row') walk(child, x + width * offset, y, width * share, height);
       else walk(child, x, y + height * offset, width, height * share);
       offset += share;
@@ -271,7 +284,27 @@ function editable(layout, id) {
 function replace(node, id, replacement) {
   node.children = node.children.map(child => child.id === id ? replacement : (child.children && replace(child, id, replacement), child));
 }
-function finish(layout) { assertFocus(layout); return layout; }
+// Reapply presentation after normalization and structural changes. In particular,
+// collapsing a split may give a folded survivor a different authored slot size.
+function finish(layout) {
+  function reapply(node, parent) {
+    if (isCell(node)) {
+      if (!isFolded(node)) return;
+      const header = cellHeader(node);
+      header.content.props.folded.axis = parent.type;
+      for (const key of sizing) delete node[key];
+      node.size = { px: 26 }; node.min = 26; node.max = 26;
+      node.children[0].hidden = true;
+      if (parent.type === 'row') delete header.size;
+      else header.size = { px: 22 };
+      return;
+    }
+    for (const child of node.children || []) reapply(child, node);
+  }
+  reapply(layout);
+  assertFocus(layout);
+  return layout;
+}
 // Move whole cells, but keep sizing constraints attached to their layout slots.
 export function moveCell(layout, id, direction) {
   const result = editable(layout, id);
@@ -390,7 +423,30 @@ export function renameCell(layout, id, name) {
   else delete props.name;
   return finish(result);
 }
+// Keep the authored size and terminal assignment while only the name bar is visible.
+export function isFolded(cell) { return Boolean(cellHeader(cell)?.content.props.folded); }
+export function foldAxis(cell) { return cellHeader(cell)?.content.props.folded?.axis ?? null; }
+export function toggleFoldCell(layout, id) {
+  const result = editable(layout, id);
+  const cell = findCell(result, id);
+  const header = cellHeader(cell);
+  const props = header.content.props;
+  if (props.folded) {
+    const saved = props.folded;
+    delete props.folded;
+    transferSize(saved, cell);
+    if (Object.hasOwn(saved, 'bodyHidden')) cell.children[0].hidden = saved.bodyHidden;
+    else delete cell.children[0].hidden;
+    header.size = { px: 22 };
+  } else {
+    const saved = transferSize(cell, {});
+    if (Object.hasOwn(cell.children[0], 'hidden')) saved.bodyHidden = cell.children[0].hidden;
+    props.folded = saved;
+  }
+  return finish(result);
+}
 export function splitCell(layout, id, direction) {
+  if (isFolded(findCell(layout, id))) layout = toggleFoldCell(layout, id);
   const result = editable(layout, id);
   const type = ({ left: 'row', right: 'row', up: 'column', down: 'column', x: 'row', y: 'column', horizontal: 'row', vertical: 'column' })[direction];
   if (!type) throw new Error('Split direction must be left, right, up or down');

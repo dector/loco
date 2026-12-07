@@ -1,7 +1,11 @@
 import { View, div, svg } from "gpui-kit";
+import { mkdir, writeFile } from "fs/promises";
+import { createHash } from "crypto";
+import { appHome } from "herdr";
+import { foldLabelSvg } from "./fold-label.js";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { theme, settings, props, layout, layouts, spaces, panes, terminals, agents, run, shared, setShared, openOverlay, closeOverlay, checking, focused, terminalRows, nextCommand, window as appWindow } from "herdr";
-import { MOD, ROOT, MAX_CELLS, PANEL_RADIUS, ACTIVE_BORDER, normalizeLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, catalog, directionalCell, restorePanelVisibility, panelTabs, activeTab, addTab, switchTab, removeTab, attentionQueue, titleSide, moveCell, moveTab, moveTabToCell } from "./model.js";
+import { MOD, ROOT, MAX_CELLS, PANEL_RADIUS, ACTIVE_BORDER, normalizeLayout, cells, findCell, selection, splitCell, removeCell, assignCell, renameCell, reshape, addCell, catalog, directionalCell, restorePanelVisibility, panelTabs, activeTab, addTab, switchTab, removeTab, attentionQueue, titleSide, moveCell, moveTab, moveTabToCell, isFolded, foldAxis, toggleFoldCell } from "./model.js";
 
 // Native GPUI only. Existing sessions are never moved, killed, or relabelled.
 // New Terminal explicitly creates a source tab in the cell's project.
@@ -48,6 +52,25 @@ export default class FocusView extends View {
     this.handle = cx.focus_handle();
     this.afterMount = callback => cx.timer.after(0, callback);
     this.after = (ms, callback) => cx.timer.after(ms, callback);
+    this.foldLabels = new Map();
+    this.loadFoldLabel = title => {
+      if (this.foldLabels.has(title)) return this.foldLabels.get(title);
+      const label = foldLabelSvg(title);
+      const key = createHash("sha256").update(title).digest("hex");
+      const path = `mods/focus-view/.fold-labels/${key}.svg`;
+      const entry = { ...label, path, ready: false };
+      this.foldLabels.set(title, entry);
+      if (!checking()) cx.timer.after(0, () => cx.spawn(async () => {
+        try {
+          const folder = `${appHome()}/mods/focus-view/.fold-labels`;
+          await mkdir(folder, { recursive: true });
+          await writeFile(`${folder}/${key}.svg`, label.source);
+          entry.ready = true;
+        } catch (error) { this.error = `Cannot render folded name: ${error.message ?? error}`; }
+        cx.notify();
+      }));
+      return entry;
+    };
     this.focusOwner = `${Date.now()}-${Math.random()}`;
     if (!this.options().role || this.options().role === "launch") {
       if (!checking()) {
@@ -156,7 +179,7 @@ export default class FocusView extends View {
   picker(cell) { openOverlay({ mod: MOD, props: { role: "picker", cell }, width: 1100, height: 660 }); }
   button(id, label, action, enabled = true, accent = false) {
     const t = this.colors();
-    const compact = id.startsWith("focus-split-") || ["focus-replace", "focus-cell-menu"].includes(id);
+    const compact = id.startsWith("focus-split-") || ["focus-replace", "focus-cell-menu", "focus-fold"].includes(id);
     return div().id(id).px(compact ? 6 : 9).py(compact ? 1 : 5).rounded(5).flex_none().text_size(compact ? 11 : 12)
       .text_color(enabled ? (accent ? t.accent_foreground : t.foreground) : t.dim)
       .bg(accent && enabled ? t.accent : t.surface)
@@ -432,7 +455,10 @@ export default class FocusView extends View {
     const recovering = cells(original).find(cell => cell.id === shared(CELL_KEY) && cell.children?.length === 1);
     const active = recovering?.id ?? this.activeCell(original)?.id;
     const border = cell => cell.id === active ? ACTIVE_BORDER : { width: ACTIVE_BORDER.width, color: "border" };
-    if (!cells(original).some(cell => cell.radius !== PANEL_RADIUS || cell.border?.color !== border(cell).color || cell.border?.width !== border(cell).width || cell.focus?.border?.color !== ACTIVE_BORDER.color || cell.focus?.border?.width !== ACTIVE_BORDER.width || cell.children?.[0]?.content?.props?.role === "cell" || cell.children?.some(child => child.content?.props?.role === "cell" && [28, 36].includes(child.size?.px)))) return;
+    const upgradeFold = cells(original).some(cell => isFolded(cell) &&
+      (cell.size?.px !== 26 || cell.min !== 26 || cell.max !== 26 || !foldAxis(cell) ||
+       (foldAxis(cell) === "row" && cell.children?.some(child => child.content?.props?.role === "cell" && child.size))));
+    if (!upgradeFold && !cells(original).some(cell => cell.radius !== PANEL_RADIUS || cell.border?.color !== border(cell).color || cell.border?.width !== border(cell).width || cell.focus?.border?.color !== ACTIVE_BORDER.color || cell.focus?.border?.width !== ACTIVE_BORDER.width || cell.children?.[0]?.content?.props?.role === "cell" || cell.children?.some(child => child.content?.props?.role === "cell" && [28, 36].includes(child.size?.px)))) return;
     this.attempt(() => {
       const next = normalizeLayout(original);
       for (const cell of cells(next)) cell.border = { ...border(cell) };
@@ -500,6 +526,16 @@ export default class FocusView extends View {
     const header = cell?.children.find(child => child.content?.props?.role === "cell");
     const sourceTitle = selected ? `${sourceSpace?.name ?? selected.spaceName} / ${sourceTab?.name ?? selected.tabName} · ${selected.terminal}${live ? "" : " · unavailable"}` : "Empty cell";
     const title = header?.content.props.name || sourceTitle;
+    if (isFolded(cell)) {
+      const vertical = foldAxis(cell) === 'row';
+      const label = vertical ? this.loadFoldLabel(title) : null;
+      return v_flex().id("focus-cell-folded").size_full().min_w(0).min_h(0).items_center().justify_center().overflow_hidden()
+        .bg(t.background).cursor_pointer().tooltip(`Expand ${title}`)
+        .on_click((_event, cx) => this.change(tree => toggleFoldCell(tree, p.cell), cx))
+        .when(vertical, node => node.child(div().id("focus-cell-folded-name").flex_none().w(18).h(label.length)
+          .when(label.ready, name => name.child(svg(label.path).w(18).h(label.length).text_color(t.foreground)))))
+        .when(!vertical, node => node.child(div().id("focus-cell-folded-name").min_w(0).truncate().text_size(11).text_color(t.foreground).child(title)));
+    }
     const active = cell && this.activeCell()?.id === cell.id;
     const status = this.terminalStatus(selected?.terminal);
     const background = t.background;
@@ -529,6 +565,7 @@ export default class FocusView extends View {
     const sourceControls = h_flex().id("focus-cell-source-controls").min_w(0).items_center().gap(4).bg(background)
       .when(Boolean(this.headerHovered), node => node.child(titleGroup))
       .child(this.button("focus-replace", selected ? "Replace" : "+ Add", () => this.picker(p.cell)))
+      .child(this.button("focus-fold", "▾", (_event, cx) => this.change(tree => toggleFoldCell(tree, p.cell), cx)).tooltip("Fold cell"))
       .child(this.button("focus-cell-menu", "…", () => openOverlay({ mod: MOD, props: { role: "cell-menu", cell: p.cell }, width: 490, height: 550 })));
     // Equal-width side lanes keep status centered, independent of title length.
     const lane = (position, hasTitle) => h_flex().id(`focus-footer-${position}`).flex_1().min_w(0).overflow_hidden().items_center()
@@ -559,6 +596,7 @@ export default class FocusView extends View {
     const id = this.options().cell;
     const choose = (transform, cx) => this.change(transform, cx, true);
     return this.dialog("Organize this cell", "These actions only change this view. The source terminal keeps running.")
+      .child(this.button("focus-menu-fold", isFolded(findCell(this.current(), id)) ? "Expand cell" : "Fold cell", (_event, cx) => choose(tree => toggleFoldCell(tree, id), cx)))
       .child(this.button("focus-rename", "Rename", () => {
         this.close();
         openOverlay({ mod: MOD, props: { role: "rename", cell: id }, width: 490, height: 240 });
